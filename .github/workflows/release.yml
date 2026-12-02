@@ -98,14 +98,20 @@ jobs:
           notes_file="release-notes/${VERSION}.md"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             # Re-run for a tag that already has a release (e.g. the tag
-            # was moved): replace the assets instead of failing.
+            # was moved): replace the assets instead of failing. A
+            # deleted tag leaves its release behind as a draft, so
+            # publish it again explicitly — an edit alone keeps the
+            # draft state, and a draft is invisible to the community
+            # directory and to Obsidian's updater.
             gh release upload "$GITHUB_REF_NAME" \
               main.js manifest.json --clobber
             if [ -f "$notes_file" ]; then
               gh release edit "$GITHUB_REF_NAME" --title "Vault Nest $VERSION" \
+                --draft=false \
                 --notes-file "$notes_file"
             else
-              gh release edit "$GITHUB_REF_NAME" --title "Vault Nest $VERSION"
+              gh release edit "$GITHUB_REF_NAME" --title "Vault Nest $VERSION" \
+                --draft=false
             fi
           elif [ -f "$notes_file" ]; then
             gh release create "$GITHUB_REF_NAME" \
