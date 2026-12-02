@@ -7,11 +7,11 @@
 <title>Vault Nest — Obsidian のノートを自分の Dropbox で同期する無料プラグイン</title>
 <meta name="description" content="Vault Nest は、Obsidian の vault を自分の Dropbox と同期する無料・オープンソースのコミュニティプラグインです。PC とスマホで自動同期し、同時に編集しても変更が消えにくい設計です。">
 <link rel="canonical" href="https://k4zuki02h4t4.github.io/vaultnest/">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#0f1f3d">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230f1f3d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 8 0 0 0 18 0'/%3E%3Cpath d='M7 13.5a5 4.5 0 0 0 10 0'/%3E%3Crect x='9' y='3' width='6' height='7' rx='1'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 </head>
-<body>
+<body class="lp">
 <a class="skip-link" href="#main">本文へ移動</a>
 
 <header class="site-header">
@@ -37,34 +37,59 @@
 
   <!-- Hero -->
   <section class="hero" aria-labelledby="hero-title">
-    <div class="container">
-      <p class="eyebrow">Obsidian コミュニティプラグイン・無料・オープンソース</p>
-      <h1 id="hero-title">PC とスマホのノートを、自分の Dropbox で同期する。</h1>
-      <p class="lead">Vault Nest は、Obsidian の vault（ノートをまとめて保存しているフォルダ）を Dropbox と同期するプラグインです。編集すると自動で同期し、2台で同時に直しても変更が消えにくいようにつくっています。</p>
+    <div class="container hero-grid">
+      <div class="hero-copy">
+        <p class="kicker" aria-hidden="true">YOUR NOTES, EVERYWHERE.</p>
+        <p class="eyebrow">Obsidian コミュニティプラグイン・無料・オープンソース</p>
+        <h1 id="hero-title">PC とスマホのノートを、<span class="marker">自分の Dropbox</span> で同期する。</h1>
+        <p class="lead">Vault Nest は、Obsidian の vault（ノートをまとめて保存しているフォルダ）を Dropbox と同期するプラグインです。編集すると自動で同期し、2台で同時に直しても変更が消えにくいようにつくっています。</p>
 
-      <div class="actions">
-        <a class="button button-primary" href="https://community.obsidian.md/plugins/vaultnest">
-          Obsidian のコミュニティプラグインから入れる
-          <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
-        </a>
-        <a class="link-quiet" href="https://github.com/k4zuki02h4t4/vaultnest">GitHub でコードを見る</a>
-      </div>
-      <p class="cta-note">全機能無料・広告なし・利用データの送信なし。別途 Dropbox アカウントが必要です。</p>
-
-      <div class="callout" role="note" aria-labelledby="dev-note-title">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
-        <div>
-          <p class="callout-title" id="dev-note-title">開発中のソフトウェアです（バージョン 0.3.7）</p>
-          <p>試す場合は、必ず vault のバックアップを取ってから使ってください。</p>
+        <div class="actions">
+          <a class="button button-primary" href="https://community.obsidian.md/plugins/vaultnest">
+            Obsidian のコミュニティプラグインから入れる
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+          </a>
+          <a class="button button-secondary" href="https://github.com/k4zuki02h4t4/vaultnest">GitHub でコードを見る</a>
         </div>
+        <p class="cta-note">全機能無料・広告なし・利用データの送信なし。別途 Dropbox アカウントが必要です。</p>
+
+        <div class="callout" role="note" aria-labelledby="dev-note-title">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+          <div>
+            <p class="callout-title" id="dev-note-title">開発中のソフトウェアです（バージョン 0.3.7）</p>
+            <p>試す場合は、必ず vault のバックアップを取ってから使ってください。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-visual">
+        <div class="hero-art">
+          <img src="assets/mascot.png" width="1600" height="1600" alt="紙のノートでできた巣の中で、ノートを抱えている紺色の丸い小鳥のマスコット" fetchpriority="high">
+        </div>
+        <ul class="stickers" aria-label="Vault Nest の特長">
+          <li class="sticker sticker-yellow">全機能無料！</li>
+          <li class="sticker sticker-purple">オープンソース</li>
+          <li class="sticker sticker-white">コミュニティプラグイン掲載</li>
+        </ul>
       </div>
     </div>
   </section>
 
+  <!-- Marquee (decorative) -->
+  <div class="marquee slant-top" aria-hidden="true">
+    <div class="marquee-track">
+      <p class="marquee-group"><span>AUTO SYNC</span><span class="star">★</span><span>THREE-WAY MERGE</span><span class="star">★</span><span>NO TELEMETRY</span><span class="star">★</span><span>OPEN SOURCE</span><span class="star">★</span><span>AUTO SYNC</span><span class="star">★</span><span>THREE-WAY MERGE</span><span class="star">★</span><span>NO TELEMETRY</span><span class="star">★</span><span>OPEN SOURCE</span><span class="star">★</span></p>
+      <p class="marquee-group"><span>AUTO SYNC</span><span class="star">★</span><span>THREE-WAY MERGE</span><span class="star">★</span><span>NO TELEMETRY</span><span class="star">★</span><span>OPEN SOURCE</span><span class="star">★</span><span>AUTO SYNC</span><span class="star">★</span><span>THREE-WAY MERGE</span><span class="star">★</span><span>NO TELEMETRY</span><span class="star">★</span><span>OPEN SOURCE</span><span class="star">★</span></p>
+    </div>
+  </div>
+
   <!-- Concern → answer -->
-  <section class="section section-alt" id="answers" aria-labelledby="answers-title">
+  <section class="section bg-lilac slant-top slant-rev" id="answers" aria-labelledby="answers-title">
     <div class="container">
-      <h2 id="answers-title">同期の心配ごとに、しくみで応えます</h2>
+      <div class="sec-head">
+        <p class="sec-deco" aria-hidden="true">FEATURE</p>
+        <h2 id="answers-title">同期の心配ごとに、しくみで応えます</h2>
+      </div>
       <p class="section-lead">同期は便利な反面、ひとつの誤りがすべての端末に広がるおそれがあります。Vault Nest は、迷ったときはファイルを消さずに同期を止めることを基本にしています。</p>
 
       <ul class="qa-list">
@@ -118,9 +143,12 @@
   </section>
 
   <!-- Evidence -->
-  <section class="section" id="evidence" aria-labelledby="evidence-title">
+  <section class="section bg-white slant-top" id="evidence" aria-labelledby="evidence-title">
     <div class="container">
-      <h2 id="evidence-title">個人開発だからこそ、確かめられる形で</h2>
+      <div class="sec-head">
+        <p class="sec-deco" aria-hidden="true">EVIDENCE</p>
+        <h2 id="evidence-title">個人開発だからこそ、確かめられる形で</h2>
+      </div>
       <p class="section-lead">公開したばかりのため、利用者数などの実績はまだありません。その代わり、次の事実はどれも GitHub などの公開情報で確かめられます。</p>
 
       <dl class="evidence">
@@ -164,9 +192,12 @@
   </section>
 
   <!-- Honest limits -->
-  <section class="section section-alt" id="limits" aria-labelledby="limits-title">
+  <section class="section bg-navy slant-top slant-rev" id="limits" aria-labelledby="limits-title">
     <div class="container">
-      <h2 id="limits-title">使う前に知っておいてほしいこと</h2>
+      <div class="sec-head">
+        <p class="sec-deco" aria-hidden="true">LIMITS</p>
+        <h2 id="limits-title">使う前に知っておいてほしいこと</h2>
+      </div>
       <p class="section-lead">できないことも先にお伝えします。合わない場合は、ほかの方法を選んでください。</p>
       <ul class="limits">
         <li><strong>Dropbox のアカウントが必要です。</strong>アカウントがないと同期できません。同期先は、いまは Dropbox だけです。</li>
@@ -180,18 +211,26 @@
   </section>
 
   <!-- Reassurance -->
-  <section class="section" id="leaving" aria-labelledby="leaving-title">
+  <section class="section bg-lemon slant-top" id="leaving" aria-labelledby="leaving-title">
     <div class="container prose">
-      <h2 id="leaving-title">やめたくなったら、いつでもやめられます</h2>
-      <p>Vault Nest を無効にしたり削除したりしても、vault のノートも、Dropbox 側のファイルも、そのまま残ります。消えるのは、同期のための内部の記録だけです。</p>
-      <p>設定の「Dropbox 接続」から接続を解除すると、Dropbox 側の認可も取り消されます。くわしい手順は、<a href="privacy-policy.html#p8">プライバシーポリシーの「利用をやめる方法とデータの削除」</a>にまとめています。</p>
+      <div class="sec-head">
+        <p class="sec-deco" aria-hidden="true">ANYTIME</p>
+        <h2 id="leaving-title">やめたくなったら、いつでもやめられます</h2>
+      </div>
+      <div class="leaving-card">
+        <p>Vault Nest を無効にしたり削除したりしても、vault のノートも、Dropbox 側のファイルも、そのまま残ります。消えるのは、同期のための内部の記録だけです。</p>
+        <p>設定の「Dropbox 接続」から接続を解除すると、Dropbox 側の認可も取り消されます。くわしい手順は、<a href="privacy-policy.html#p8">プライバシーポリシーの「利用をやめる方法とデータの削除」</a>にまとめています。</p>
+      </div>
     </div>
   </section>
 
   <!-- FAQ -->
-  <section class="section section-alt" id="faq" aria-labelledby="faq-title">
+  <section class="section bg-white slant-top slant-rev" id="faq" aria-labelledby="faq-title">
     <div class="container">
-      <h2 id="faq-title">よくある質問</h2>
+      <div class="sec-head">
+        <p class="sec-deco" aria-hidden="true">FAQ</p>
+        <h2 id="faq-title">よくある質問</h2>
+      </div>
       <div class="faq">
         <details>
           <summary>本当に無料ですか？<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
@@ -240,9 +279,12 @@
   </section>
 
   <!-- Final CTA -->
-  <section class="section final-cta" id="start" aria-labelledby="start-title">
+  <section class="section bg-yellow slant-top" id="start" aria-labelledby="start-title">
     <div class="container">
-      <h2 id="start-title">はじめ方</h2>
+      <div class="sec-head">
+        <p class="sec-deco" aria-hidden="true">START</p>
+        <h2 id="start-title">はじめ方</h2>
+      </div>
       <p class="section-lead">必要なものは、Obsidian 1.15.1 以上と Dropbox のアカウントです。</p>
       <ol class="steps">
         <li>念のため、vault のバックアップを取ります。</li>
@@ -255,7 +297,7 @@
           Obsidian のコミュニティプラグインから入れる
           <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
         </a>
-        <a class="link-quiet" href="https://github.com/k4zuki02h4t4/vaultnest">GitHub でコードを見る</a>
+        <a class="button button-secondary" href="https://github.com/k4zuki02h4t4/vaultnest">GitHub でコードを見る</a>
       </div>
       <p class="cta-note">全機能無料。Obsidian や Dropbox の公式プラグインではありません。</p>
     </div>
