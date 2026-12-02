@@ -33,7 +33,16 @@ export type Situation =
   | { kind: "halt-remote-missing" }
   | { kind: "halt-remote-emptied" }
   | { kind: "halt-vault-mismatch" }
-  | { kind: "halt-marker-unsupported" };
+  | { kind: "halt-marker-unsupported" }
+  /** Another vault's content blocks the shared storage root (0.2.0
+   *  folder layout; reported by the provider, never by assessSituation). */
+  | { kind: "halt-layout-foreign-root" }
+  /** This vault's marker was found under a different folder name:
+   *  the vault was probably renamed (0.2.0 folder layout). */
+  | { kind: "halt-layout-renamed"; foundFolder: string }
+  /** A name conflict in the storage blocks the folder layout: a
+   *  file or folder sits where migration needs to write (0.2.0). */
+  | { kind: "halt-layout-blocked" };
 
 /** Vault id reported for a marker file that exists but cannot be parsed
  *  or was not written by Vault nest. Always halts as a mismatch. */

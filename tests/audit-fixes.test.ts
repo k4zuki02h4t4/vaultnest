@@ -643,7 +643,7 @@ describe("A-4: SyncService stamps the account id into the base", () => {
       },
       logger,
       deviceName: "test-0000",
-      openFilePaths: () => [],
+      openFiles: () => [],
     });
     service.requestSync("test");
     for (let i = 0; i < 200 && statuses[statuses.length - 1] !== "idle"; i++) {
@@ -731,7 +731,7 @@ function buildServiceFor(
     },
     logger,
     deviceName: "test-0000",
-    openFilePaths: () => [],
+    openFiles: () => [],
   });
   return { service, statuses, halts };
 }

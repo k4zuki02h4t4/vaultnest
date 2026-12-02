@@ -1,10 +1,20 @@
-import { Modal, Notice, Platform, Plugin, PluginSettingTab, Setting, type TFile } from "obsidian";
+import {
+  Modal,
+  Notice,
+  Platform,
+  Plugin,
+  PluginSettingTab,
+  Setting,
+  TextFileView,
+  type TFile,
+} from "obsidian";
 import { obsidianHttp } from "./app/http-adapter";
 import { IndexedDbBaseStore } from "./app/indexeddb-store";
 import { ObsidianLocalAdapter } from "./app/obsidian-local";
 import { SecretStorageTokenStore } from "./app/secret-token-store";
 import { DEFAULT_SETTINGS, sanitizeSettings, type VaultNestSettings } from "./app/settings";
 import { SyncService, type SyncStatus } from "./app/sync-service";
+import { vaultFolderName } from "./app/vault-folder";
 import { FileVersionStore } from "./app/version-store";
 import { detectLocale, t, type Locale } from "./i18n";
 import { Logger } from "./log/log";
@@ -113,6 +123,25 @@ export default class VaultNestPlugin extends Plugin {
           this.service?.requestSync("edit");
         }, wait);
       }),
+    );
+
+    // While the app sits open, no event fires when the remote side
+    // changes: without a periodic trigger a pull would wait for the
+    // next edit or app switch (field report, 2026-12-02). Thirty
+    // seconds (the owner's call: as close to instant as a polling
+    // trigger gets) keeps an idle foreground app current; the
+    // hidden trigger already covers the trip to the background.
+    this.registerInterval(
+      window.setInterval(() => {
+        if (!this.settings.autoSync) return;
+        if (document.visibilityState !== "visible") return;
+        // While a halt is unresolved, an idle tick would only repeat
+        // the same halt notice every 30 seconds (field-fix review
+        // L-2). Event triggers still re-probe, and resolving the
+        // halt clears the flag.
+        if (this.service?.lastHaltKind) return;
+        this.service?.requestSync("interval");
+      }, 30 * 1000),
     );
 
     this.registerDomEvent(window, "blur", () => {
@@ -310,6 +339,15 @@ export default class VaultNestPlugin extends Plugin {
     // planning from a foreign snapshot.
     const tokenStore = new SecretStorageTokenStore(this.app);
     const accountId = (await tokenStore.load())?.accountId ?? undefined;
+    // The remote layout scopes this vault into a Dropbox folder named
+    // after it (0.2.0). A name that cannot be a folder name stops the
+    // service here rather than syncing into a mangled or shared folder.
+    const folderName = vaultFolderName(this.app.vault.getName());
+    if (folderName === null) {
+      this.setStatus("halted", "invalid-vault-name");
+      new Notice(t(this.locale, "notice.invalidVaultName"), 10_000);
+      return;
+    }
     const baseStore = new IndexedDbBaseStore(`vaultnest-${this.instanceId}`);
     const storedBase = await baseStore.load();
     if (baseNeedsAccountReset(storedBase, accountId)) {
@@ -318,7 +356,7 @@ export default class VaultNestPlugin extends Plugin {
       // (review round 2, N2).
       await baseStore.save(baseForAccountSwitch(storedBase!));
     }
-    const provider = new DropboxProvider(auth, obsidianHttp);
+    const provider = new DropboxProvider(auth, obsidianHttp, folderName);
     const local = new ObsidianLocalAdapter(this.app);
     local.caseInsensitiveFolders = provider.capabilities.caseInsensitivePaths;
     let svc: SyncService;
@@ -350,23 +388,47 @@ export default class VaultNestPlugin extends Plugin {
             new Notice(t(this.locale, "notice.markerUnsupported"), 10_000);
             return;
           }
+          if (situation.kind === "halt-layout-foreign-root") {
+            new Notice(t(this.locale, "notice.layoutForeignRoot"), 10_000);
+            return;
+          }
+          if (situation.kind === "halt-layout-renamed") {
+            new Notice(
+              `${t(this.locale, "notice.layoutRenamed")}: ${situation.foundFolder}`,
+              10_000,
+            );
+            return;
+          }
+          if (situation.kind === "halt-layout-blocked") {
+            new Notice(t(this.locale, "notice.layoutBlocked"), 10_000);
+            return;
+          }
           new Notice(
             `${t(this.locale, "notice.halted")}: ${situation.kind}`,
             10_000,
           );
         },
+        onLayoutMigrated: () => {
+          if (this.service !== svc) return;
+          new Notice(t(this.locale, "notice.layoutMigrated"), 8000);
+        },
       },
       logger: this.logger,
       deviceName: `${Platform.isMobile ? "mobile" : "desktop"}-${this.instanceId.slice(0, 4)}`,
-      openFilePaths: () => {
-        const paths: string[] = [];
+      openFiles: () => {
+        const open: { path: string; editorText?: string }[] = [];
         this.app.workspace.iterateAllLeaves((leaf) => {
           // Any view that holds a file (markdown, canvas, ...), not just
-          // the focused pane (review NL4).
+          // the focused pane (review NL4). Text views hand over their
+          // live buffer so the service can tell an untouched buffer
+          // (safe to pull into) from unsaved edits (deferred).
           const file = (leaf.view as { file?: TFile }).file;
-          if (file) paths.push(file.path);
+          if (!file) return;
+          const editorText =
+            leaf.view instanceof TextFileView ? leaf.view.getViewData() : undefined;
+          open.push({ path: file.path, editorText });
         });
-        return paths;
+        return open;
       },
     });
     this.service = svc;

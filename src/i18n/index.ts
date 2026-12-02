@@ -45,6 +45,16 @@ const en = {
   "notice.busy": "Vault nest: busy with another action. Try again in a moment.",
   "notice.markerUnsupported":
     "Vault nest: this folder was written by a newer version. Update the plugin to sync it.",
+  "notice.invalidVaultName":
+    "Vault nest: this vault's name cannot be used as a folder name in Dropbox. Rename the vault to sync.",
+  "notice.layoutForeignRoot":
+    "Vault nest: files belonging to another vault (or left at the top level by an older version) are at the top of the Dropbox app folder. Sync stopped for safety. To continue, move them into a folder named after their own vault in Dropbox, or delete them. If they are this vault's files from an older version, update Vault nest on a device that already syncs this vault and let it move them.",
+  "notice.layoutRenamed":
+    "Vault nest: this vault's synced files were found under a different folder name in Dropbox. The vault may have been renamed. Sync stopped for safety. Folder found",
+  "notice.layoutMigrated":
+    "Vault nest: your synced files in Dropbox were moved into a folder named after this vault.",
+  "notice.layoutBlocked":
+    "Vault nest: a name conflict in Dropbox blocks moving your files into this vault's folder. Sync stopped for safety. Check the app folder in Dropbox for a file or folder with a conflicting name, including inside any '.vaultnest-migrating' folder there.",
   "settings.repairMarker": "Repair the marker file",
   "settings.repairMarker.desc":
     "For when sync stops because the remote marker file (.vaultnest.json) is unreadable: rewrites it as this vault's marker.",
@@ -98,6 +108,16 @@ const ja: Record<MessageKey, string> = {
   "notice.busy": "Vault nest: 別の処理を実行中です。少し待ってからもう一度お試しください。",
   "notice.markerUnsupported":
     "Vault nest: このフォルダは新しいバージョンで書かれています。同期するにはプラグインを更新してください。",
+  "notice.invalidVaultName":
+    "Vault nest: この vault の名前は Dropbox のフォルダ名として使えません。同期するには vault の名前を変えてください。",
+  "notice.layoutForeignRoot":
+    "Vault nest: Dropbox のアプリフォルダ直下に、別の vault のファイル（または旧バージョンが直下に置いたファイル）があります。安全のため同期を止めました。続けるには、Dropbox でそのファイルを本来の vault 名のフォルダへ移動するか、削除してください。この vault のファイルを旧バージョンが置いた場合は、この vault を同期している端末で Vault nest を更新すると、その端末がファイルを移動します。",
+  "notice.layoutRenamed":
+    "Vault nest: この vault の同期済みファイルが、Dropbox で別のフォルダ名の下に見つかりました。vault の名前が変わった可能性があります。安全のため同期を止めています。見つかったフォルダ",
+  "notice.layoutMigrated":
+    "Vault nest: Dropbox の同期済みファイルを、この vault 名のフォルダへ移動しました。",
+  "notice.layoutBlocked":
+    "Vault nest: Dropbox 側の名前の競合で、この vault のフォルダへファイルを移せません。安全のため同期を止めました。Dropbox のアプリフォルダに、名前がぶつかるファイルやフォルダがないか確認してください。「.vaultnest-migrating」フォルダの中も確認してください。",
   "settings.repairMarker": "目印ファイルを修復",
   "settings.repairMarker.desc":
     "リモートの目印ファイル（.vaultnest.json）が読めなくて同期が止まっているとき用です。この vault の目印として書き直します。",

@@ -18,6 +18,16 @@ export function utf8(text: string): Uint8Array {
 
 const textDecoder = new TextDecoder();
 
+/**
+ * Canonical form for comparing an editor buffer with disk text:
+ * an editor may drop the BOM and present CRLF (or CR) line endings
+ * as LF, so both sides are stripped and folded before comparing.
+ * Used only for equality checks, never for writing.
+ */
+export function normalizeEditorText(text: string): string {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
 export function fromUtf8(bytes: Uint8Array): string {
   return textDecoder.decode(bytes);
 }

@@ -3,6 +3,7 @@ import { normalizePath, pathKey } from "../engine/paths";
 import {
   ProviderError,
   type ChangeBatch,
+  type LayoutOutcome,
   type ProviderCapabilities,
   type RemoteEntry,
   type SyncProvider,
@@ -95,6 +96,11 @@ export class MemoryProvider implements SyncProvider {
     }
     const err = this.failureQueue.shift();
     if (err) throw err;
+  }
+
+  /** The fake models an already-scoped store: no layout work exists. */
+  async prepareLayout(): Promise<LayoutOutcome> {
+    return { status: "ready" };
   }
 
   async listAll(): Promise<RemoteEntry[]> {

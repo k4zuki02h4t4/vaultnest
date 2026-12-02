@@ -5,7 +5,7 @@ import {
   UNSUPPORTED_MARKER_ID,
   type Situation,
 } from "../engine/guard";
-import { sha256Hex } from "../engine/hash";
+import { fromUtf8, normalizeEditorText, sha256Hex } from "../engine/hash";
 import { normalizePath, pathKey } from "../engine/paths";
 import { planWithGuards, type PlanSafety } from "../engine/pipeline";
 import { buildTriplets } from "../engine/session";
@@ -15,6 +15,7 @@ import { mergeMarkdown } from "../merge/merge3";
 import {
   ProviderError,
   type ChangeBatch,
+  type LayoutOutcome,
   type ProviderCapabilities,
   type RemoteEntry,
   type SyncProvider,
@@ -45,6 +46,18 @@ export interface SyncServiceEvents {
   /** A safety guard fired; resolving false cancels the sync. */
   onMassDeletionConfirm: (report: PlanSafety, ops: Operation[]) => Promise<boolean>;
   onHalt: (situation: Situation) => void;
+  /** The provider moved legacy root-level content into the vault's
+   *  folder at the start of this run (0.2.0 folder layout). */
+  onLayoutMigrated?: () => void;
+}
+
+/** One file currently open in a workspace leaf. editorText is the
+ *  view's live buffer when the view exposes one (text views); it is
+ *  undefined for views whose buffer cannot be inspected (canvas, PDF,
+ *  ...), which the open-file deferral treats as possibly edited. */
+export interface OpenFileState {
+  path: string;
+  editorText?: string;
 }
 
 export interface SyncServiceDeps {
@@ -62,8 +75,9 @@ export interface SyncServiceDeps {
   events: SyncServiceEvents;
   logger: Logger;
   deviceName: string;
-  /** Paths of files open in any editor leaf (PLAN.md 8.3). */
-  openFilePaths: () => string[];
+  /** Files open in any editor leaf (PLAN.md 8.3). One entry per leaf:
+   *  the same path may appear more than once. */
+  openFiles: () => OpenFileState[];
 }
 
 const MAX_REPLAN_ROUNDS = 3;
@@ -87,6 +101,12 @@ export class RunCacheProvider implements SyncProvider {  private cache = new Map
   }
   get capabilities(): ProviderCapabilities {
     return this.inner.capabilities;
+  }
+  prepareLayout(expectedVaultId: string | null): Promise<LayoutOutcome> {
+    // Layout work must reach the real provider; a provider without it
+    // is trivially ready.
+    if (this.inner.prepareLayout) return this.inner.prepareLayout(expectedVaultId);
+    return Promise.resolve({ status: "ready" });
   }
   listAll(): Promise<RemoteEntry[]> {
     return this.inner.listAll();
@@ -252,6 +272,32 @@ export class SyncService {
   }
 
   /**
+   * Layout halts (0.2.0 folder layout) must not be bypassed by the
+   * halt resolutions: resetting the link while the vault's marker
+   * sits under a different folder would clear this device's vault id
+   * and start a second, divergent folder on the next sync (review
+   * round 1, M3). The live layout is probed on every resolution,
+   * never gated on the remembered halt — the flag is lost on
+   * restart and never set while paused, and this class's own rule
+   * (R4-H1) is that gates read live state (round 2, M-a). The
+   * remembered halt is left untouched here; only a resolution that
+   * actually acts clears it (L-c). Returns true when the resolution
+   * must be refused.
+   */
+  private async layoutResolutionRefused(): Promise<boolean> {
+    const provider = this.deps.provider;
+    if (!provider.prepareLayout) return false;
+    const stored = await this.deps.baseStore.load();
+    const layout = await provider.prepareLayout(stored?.vaultId ?? null);
+    if (layout.status === "halt") return true;
+    if (layout.status === "migrated") {
+      this.deps.logger.info("remote layout migrated into the vault's folder");
+      this.deps.events.onLayoutMigrated?.();
+    }
+    return false;
+  }
+
+  /**
    * Halt resolution: forget the link state and start over safely. The
    * next sync runs as an initial integration, which never deletes.
    * Refused for a vault mismatch: resetting there would adopt a foreign
@@ -262,6 +308,7 @@ export class SyncService {
     let acted = false;
     try {
       await this.waitForIdle();
+      if (await this.layoutResolutionRefused()) return false;
       const gate = await this.checkResolutionAllowed();
       if (!gate.allowed) return false;
       await this.deps.baseStore.clear();
@@ -311,6 +358,7 @@ export class SyncService {
     let acted = false;
     try {
       await this.waitForIdle();
+      if (await this.layoutResolutionRefused()) return false;
       const gate = await this.checkResolutionAllowed();
       if (!gate.allowed) return false;
       const provider = this.deps.provider;
@@ -397,6 +445,32 @@ export class SyncService {
     }
   }
 
+  /**
+   * The merged live buffer for one path across every leaf showing
+   * it: the shared text when all leaves agree, undefined when any
+   * leaf cannot expose a buffer or they disagree, null when the
+   * file is not open at all. The executor consults this immediately
+   * before overwriting or trashing a file (field-fix review M-1).
+   */
+  private mergedOpenBuffer(path: string): string | null | undefined {
+    const caseInsensitive = this.deps.provider.capabilities.caseInsensitivePaths;
+    const keyOf = (p: string): string =>
+      caseInsensitive ? pathKey(p) : normalizePath(p);
+    const target = keyOf(path);
+    let seen = false;
+    let result: string | undefined;
+    for (const open of this.deps.openFiles()) {
+      if (keyOf(open.path) !== target) continue;
+      if (!seen) {
+        seen = true;
+        result = open.editorText;
+      } else if (result === undefined || result !== open.editorText) {
+        result = undefined;
+      }
+    }
+    return seen ? result : null;
+  }
+
   private async runLoop(reason: string): Promise<void> {
     this.running = true;
     try {
@@ -452,6 +526,34 @@ export class SyncService {
       // A mismatch with a stored id cannot reach here: the rebuild
       // path clears a foreign base before the service is constructed.
       if (this.deps.accountId) base.accountId = this.deps.accountId;
+
+      // Remote layout (0.2.0 folder layout): a provider that scopes
+      // this vault into a folder of a shared storage root settles the
+      // layout first — migrating the pre-folder layout when it is
+      // provably this vault's, and halting rather than touching
+      // another vault's content.
+      if (provider.prepareLayout) {
+        const layout = await provider.prepareLayout(base.vaultId);
+        if (layout.status === "halt") {
+          const situation: Situation =
+            layout.reason === "renamed"
+              ? {
+                  kind: "halt-layout-renamed",
+                  foundFolder: layout.foundFolder ?? "",
+                }
+              : layout.reason === "blocked"
+                ? { kind: "halt-layout-blocked" }
+                : { kind: "halt-layout-foreign-root" };
+          this.lastHaltKind = situation.kind;
+          events.onStatus("halted", situation.kind);
+          events.onHalt(situation);
+          return;
+        }
+        if (layout.status === "migrated") {
+          logger.info("remote layout migrated into the vault's folder");
+          events.onLayoutMigrated?.();
+        }
+      }
 
       const maxBytes = settings.maxFileSizeMb * 1024 * 1024;
       const scan = await this.deps.local.scan(base, maxBytes);
@@ -566,20 +668,61 @@ export class SyncService {
       );
       let ops = planned.ops;
 
-      // Never write into a file the user has open (PLAN.md 8.3); those
-      // ops are deferred to a later sync.
+      // Never write into a file whose editor holds unsaved changes
+      // (PLAN.md 8.3); those ops are deferred to a later sync. An open
+      // file whose buffer still matches the disk content the planner
+      // saw is safe to write: the view reloads it, exactly as it does
+      // for an edit made outside the app. Deferring every open file
+      // would defer pulls forever on mobile, where the note being
+      // read is always open (field report, 2026-12-02).
       const caseInsensitive = provider.capabilities.caseInsensitivePaths;
-      const openKeys = new Set(
-        this.deps
-          .openFilePaths()
-          .map((p) => (caseInsensitive ? pathKey(p) : normalizePath(p))),
-      );
+      const keyOfOpen = (p: string): string =>
+        caseInsensitive ? pathKey(p) : normalizePath(p);
+      // One verdict per path: a path counts as untouched only when
+      // every leaf showing it exposes the same buffer text. A leaf
+      // without a readable buffer (canvas, PDF, ...) keeps the path
+      // deferred, as before.
+      const openByKey = new Map<string, string | undefined>();
+      for (const open of this.deps.openFiles()) {
+        const key = keyOfOpen(open.path);
+        if (!openByKey.has(key)) {
+          openByKey.set(key, open.editorText);
+        } else {
+          const prev = openByKey.get(key);
+          if (prev === undefined || prev !== open.editorText) {
+            openByKey.set(key, undefined);
+          }
+        }
+      }
       this.lastDeferred = [];
-      if (openKeys.size > 0) {
+      if (openByKey.size > 0) {
         const deferredTypes = new Set(["download", "merge", "conflict", "delete-local"]);
+        // Only paths a pull-type op would actually write need a
+        // verdict. For those, compare the buffer with the disk as
+        // text (BOM and line endings folded): a CRLF or BOM file
+        // whose buffer is untouched is clean, not edited (review
+        // L-1). The executor re-checks the live buffer immediately
+        // before writing (review M-1); this verdict only keeps an
+        // op out of the plan when the answer is already known.
+        const candidateKeys = new Set(
+          ops
+            .filter((op) => deferredTypes.has(op.type))
+            .map((op) => keyOfOpen(op.path)),
+        );
+        const cleanOpenKeys = new Set<string>();
+        for (const [key, text] of openByKey) {
+          if (text === undefined || !candidateKeys.has(key)) continue;
+          const triplet = triplets.find((t) => keyOfOpen(t.path) === key);
+          if (!triplet?.local) continue;
+          const disk = await this.deps.local.read(triplet.path);
+          if (disk === null) continue;
+          if (normalizeEditorText(text) === normalizeEditorText(fromUtf8(disk))) {
+            cleanOpenKeys.add(key);
+          }
+        }
         ops = ops.filter((op) => {
-          const key = caseInsensitive ? pathKey(op.path) : op.path;
-          if (openKeys.has(key) && deferredTypes.has(op.type)) {
+          const key = keyOfOpen(op.path);
+          if (openByKey.has(key) && !cleanOpenKeys.has(key) && deferredTypes.has(op.type)) {
             this.lastDeferred.push(op.path);
             return false;
           }
@@ -627,6 +770,7 @@ export class SyncService {
           if (!this.disposed) await this.deps.baseStore.save(b);
         },
         shouldStop: () => this.disposed,
+        readOpenBuffer: (path) => this.mergedOpenBuffer(path),
         versions: this.deps.versions,
         mergeText: mergeMarkdown,
         deviceName: this.deps.deviceName,

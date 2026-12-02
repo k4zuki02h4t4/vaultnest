@@ -2,7 +2,16 @@ import type { Logger } from "../log/log";
 import { ProviderError, type SyncProvider } from "../providers/provider";
 import type { BaseStoreData } from "../state/store";
 import type { ContentTransform } from "../transform/transform";
-import { decodeUtf8Strict, hasBom, sha256Hex, stripBom, utf8, withBom } from "./hash";
+import {
+  decodeUtf8Strict,
+  fromUtf8,
+  hasBom,
+  normalizeEditorText,
+  sha256Hex,
+  stripBom,
+  utf8,
+  withBom,
+} from "./hash";
 import { conflictCopyPath, isMarkdownFile, numberedVariant } from "./paths";
 import type { FileTriplet, Operation } from "./types";
 import type { MergeOutcome } from "../merge/merge3";
@@ -45,6 +54,14 @@ export interface ExecutorDeps {
    * left for the next plan (audit A-6).
    */
   shouldStop?: () => boolean;
+  /**
+   * Live editor buffer for a path, consulted before overwriting or
+   * trashing a local file: a string when every open leaf exposes the
+   * same buffer text, null when the file is not open, undefined when
+   * it is open but no buffer can be read. Disk checks cannot see
+   * keystrokes autosave has not flushed yet (field-fix review M-1).
+   */
+  readOpenBuffer?: (path: string) => string | null | undefined;
 }
 
 export interface ExecutionReport {
@@ -246,9 +263,40 @@ async function localStillAsPlanned(
 ): Promise<boolean> {
   const current = await deps.local.read(path);
   if (t.local) {
-    return current !== null && (await sha256Hex(current)) === t.local.hash;
+    if (current === null || (await sha256Hex(current)) !== t.local.hash) {
+      return false;
+    }
+  } else if (current !== null) {
+    return false;
   }
-  return current === null;
+  return bufferStillAsPlanned(path, t, deps, current);
+}
+
+/**
+ * The disk half of localStillAsPlanned cannot see keystrokes that
+ * autosave has not flushed yet (Obsidian saves about 2s after typing
+ * stops). Before overwriting or trashing a file, also compare the
+ * live editor buffer with the disk: a buffer that differs — or one
+ * nobody can read — stops the op exactly like a changed disk does
+ * (field-fix review M-1). The comparison is text-based with BOM and
+ * line endings folded (normalizeEditorText), so a CRLF file whose
+ * buffer matches its disk is not mistaken for edited.
+ */
+async function bufferStillAsPlanned(
+  path: string,
+  t: FileTriplet,
+  deps: ExecutorDeps,
+  current: Uint8Array | null,
+): Promise<boolean> {
+  if (!deps.readOpenBuffer) return true;
+  const buffer = deps.readOpenBuffer(path);
+  if (buffer === null) return true; // not open: nothing unsaved exists
+  if (buffer === undefined) return false; // open but unreadable: stay safe
+  // Compare against the bytes the caller already verified, never a
+  // second read: an autosave landing between two reads would make
+  // a dirty buffer look clean (round 2, L-5).
+  if (!t.local || current === null) return false;
+  return normalizeEditorText(buffer) === normalizeEditorText(fromUtf8(current));
 }
 
 async function deleteLocal(op: Operation, t: FileTriplet, deps: ExecutorDeps): Promise<boolean> {
@@ -260,6 +308,7 @@ async function deleteLocal(op: Operation, t: FileTriplet, deps: ExecutorDeps): P
     return true;
   }
   if (!t.base || (await sha256Hex(current)) !== t.base.hash) return false;
+  if (!(await bufferStillAsPlanned(op.path, t, deps, current))) return false;
   await deps.local.trash(op.path);
   delete deps.base.entries[op.path];
   return true;
