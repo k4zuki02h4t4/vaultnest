@@ -1,0 +1,81 @@
+name: Release
+
+# Push a version tag (e.g. 0.1.0 or v0.1.0) to build the plugin and
+# publish a GitHub release with the installable archive attached.
+on:
+  push:
+    tags:
+      - "[0-9]*.[0-9]*.[0-9]*"
+      - "v[0-9]*.[0-9]*.[0-9]*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Resolve the version from the tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Check the tag matches manifest.json and versions.json
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const version = process.env.VERSION;
+            const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            if (manifest.version !== version) {
+              console.error(`Tag version ${version} does not match manifest.json version ${manifest.version}.`);
+              process.exit(1);
+            }
+            const versions = JSON.parse(fs.readFileSync("versions.json", "utf8"));
+            if (!Object.hasOwn(versions, version)) {
+              console.error(`versions.json has no entry for ${version}. Add "${version}": "${manifest.minAppVersion}" before tagging.`);
+              process.exit(1);
+            }
+            console.log(`Releasing Vault Nest ${version} (min Obsidian ${versions[version]}).`);
+          '
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build the plugin
+        run: npm run build
+
+      - name: Package the release archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir vaultnest
+          cp main.js manifest.json vaultnest/
+          zip -r "vaultnest-${VERSION}.zip" vaultnest
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          prerelease=""
+          case "$VERSION" in
+            *-*) prerelease="--prerelease" ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Vault Nest $VERSION" \
+            --generate-notes \
+            $prerelease \
+            "vaultnest-${VERSION}.zip" \
+            main.js \
+            manifest.json
