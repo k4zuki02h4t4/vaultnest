@@ -77,7 +77,7 @@ jobs:
           cp main.js manifest.json vaultnest/
           zip -r "vaultnest-${VERSION}.zip" vaultnest
 
-      - name: Create the GitHub release
+      - name: Create or update the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -86,10 +86,18 @@ jobs:
           case "$VERSION" in
             *-*) prerelease="--prerelease" ;;
           esac
-          gh release create "$GITHUB_REF_NAME" \
-            --title "Vault Nest $VERSION" \
-            --generate-notes \
-            $prerelease \
-            "vaultnest-${VERSION}.zip" \
-            main.js \
-            manifest.json
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # Re-run for a tag that already has a release (e.g. the tag
+            # was moved): replace the assets instead of failing.
+            gh release upload "$GITHUB_REF_NAME" \
+              "vaultnest-${VERSION}.zip" main.js manifest.json --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Vault Nest $VERSION"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "Vault Nest $VERSION" \
+              --generate-notes \
+              $prerelease \
+              "vaultnest-${VERSION}.zip" \
+              main.js \
+              manifest.json
+          fi
