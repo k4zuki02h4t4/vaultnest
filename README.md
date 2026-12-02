@@ -11,7 +11,7 @@ Vault Nest is a community plugin for Obsidian that syncs your vault with Dropbox
 
 When you edit a note, Vault Nest syncs it automatically. If the same file was edited on two devices, it merges the changes when they do not overlap. When the changes cannot be merged, it keeps both versions as a conflict copy instead of deleting one. If a sync would delete many files at once, Vault Nest asks you first, and it stops syncing rather than risk losing your notes. Keeping your notes safe comes first.
 
-> **Software in development (version 0.3.4)**
+> **Software in development (version 0.3.5)**
 > Vault Nest is not listed in the community plugin directory yet. If you try it, back up your vault first.
 
 ## Features

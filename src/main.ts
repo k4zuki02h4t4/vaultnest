@@ -8,6 +8,7 @@ import {
   TextFileView,
   TFile,
   WorkspaceLeaf,
+  getLanguage,
   type SettingDefinitionItem,
 } from "obsidian";
 import { normalizePath, pathKey } from "./engine/paths";
@@ -54,11 +55,16 @@ const READONLY_VIEW_TYPES = new Set([
   "properties",
 ]);
 
+/** The plugin's current UI locale, from Obsidian's configured language. */
+function appLocale(): Locale {
+  return detectLocale(getLanguage());
+}
+
 export default class VaultNestPlugin extends Plugin {
   settings: VaultNestSettings = { ...DEFAULT_SETTINGS };
   logger = new Logger(() => this.settings.debugLog);
   private instanceId = "";
-  private locale: Locale = detectLocale();
+  private locale: Locale = appLocale();
   private service: SyncService | null = null;
   /**
    * Sticky auth state for the settings toggle: set when a sync reports
@@ -737,7 +743,7 @@ class ConfirmModal extends Modal {
     this.contentEl.createEl("p", { text: this.body });
     new Setting(this.contentEl)
       .addButton((b) =>
-        b.setButtonText(t(detectLocale(), "modal.cancel")).onClick(() => {
+        b.setButtonText(t(appLocale(), "modal.cancel")).onClick(() => {
           this.decided = true;
           this.onDecision(false);
           this.close();
@@ -745,7 +751,7 @@ class ConfirmModal extends Modal {
       )
       .addButton((b) =>
         b
-          .setButtonText(t(detectLocale(), "modal.continue"))
+          .setButtonText(t(appLocale(), "modal.continue"))
           .setDestructive()
           .setCta()
           .onClick(() => {
@@ -794,7 +800,7 @@ class VaultNestSettingTab extends PluginSettingTab {
   }
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
-    const locale = detectLocale();
+    const locale = appLocale();
     return [
       {
         name: t(locale, "settings.connection"),

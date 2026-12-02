@@ -138,8 +138,14 @@ const ja: Record<MessageKey, string> = {
 
 const dicts: Record<Locale, Record<MessageKey, string>> = { en, ja };
 
-export function detectLocale(): Locale {
-  const lang = (globalThis.navigator?.language ?? "en").toLowerCase();
+/**
+ * Pick the UI locale from the host app's language. The caller passes
+ * Obsidian's configured language (getLanguage()): navigator.language
+ * follows the operating system instead, so reading it here would
+ * ignore the language the user picked inside Obsidian.
+ */
+export function detectLocale(appLanguage?: string): Locale {
+  const lang = (appLanguage ?? globalThis.navigator?.language ?? "en").toLowerCase();
   return lang.startsWith("ja") ? "ja" : "en";
 }
 
