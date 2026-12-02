@@ -202,7 +202,7 @@ export class IndexedDbBaseStore implements BaseStore {
         const vs = vals;
         // Prototype-free: entry keys are file names, and "__proto__"
         // must be data, not a prototype write (audit A-8).
-        const out: Record<string, BaseEntry> = Object.create(null);
+        const out = Object.create(null) as Record<string, BaseEntry>;
         ks.forEach((k, i) => {
           out[String(k)] = vs[i] as BaseEntry;
         });
