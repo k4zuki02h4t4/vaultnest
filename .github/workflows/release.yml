@@ -86,12 +86,32 @@ jobs:
           case "$VERSION" in
             *-*) prerelease="--prerelease" ;;
           esac
+          # Release notes live in the repo, one file per version
+          # (release-notes/<version>.md), written as prose: what was
+          # fixed, what was added. Commit the file before tagging —
+          # this job checks out the tag, so a file added later is not
+          # seen. Without a file, fall back to GitHub's generated
+          # notes on create, and leave an existing body alone.
+          notes_file="release-notes/${VERSION}.md"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             # Re-run for a tag that already has a release (e.g. the tag
             # was moved): replace the assets instead of failing.
             gh release upload "$GITHUB_REF_NAME" \
               "vaultnest-${VERSION}.zip" main.js manifest.json --clobber
-            gh release edit "$GITHUB_REF_NAME" --title "Vault Nest $VERSION"
+            if [ -f "$notes_file" ]; then
+              gh release edit "$GITHUB_REF_NAME" --title "Vault Nest $VERSION" \
+                --notes-file "$notes_file"
+            else
+              gh release edit "$GITHUB_REF_NAME" --title "Vault Nest $VERSION"
+            fi
+          elif [ -f "$notes_file" ]; then
+            gh release create "$GITHUB_REF_NAME" \
+              --title "Vault Nest $VERSION" \
+              --notes-file "$notes_file" \
+              $prerelease \
+              "vaultnest-${VERSION}.zip" \
+              main.js \
+              manifest.json
           else
             gh release create "$GITHUB_REF_NAME" \
               --title "Vault Nest $VERSION" \
