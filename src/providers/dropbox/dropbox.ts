@@ -32,6 +32,25 @@ const MARKER_FILE_NAME = ".vaultnest.json";
  *  - content_hash is a block hash, NOT a plain SHA-256: it is only ever a
  *    download-skip hint for callers, never a comparison truth (PLAN 5.3)
  */
+
+/**
+ * Control-flow signal for cooperative layout stops: thrown when the
+ * caller's shouldStop fires between migration steps and caught by
+ * prepareLayout, which reports "stopped". The layout is deliberately
+ * left unsettled — an interrupted migration is a designed-for state
+ * (the tombstone stays "in-progress") and resumes on a later run.
+ */
+class LayoutStopped extends Error {
+  constructor() {
+    super("layout preparation stopped");
+    this.name = "LayoutStopped";
+  }
+}
+
+function throwIfLayoutStopped(shouldStop?: () => boolean): void {
+  if (shouldStop?.()) throw new LayoutStopped();
+}
+
 export class DropboxProvider implements SyncProvider {
   readonly id = "dropbox";
   readonly capabilities: ProviderCapabilities = {
@@ -105,8 +124,17 @@ export class DropboxProvider implements SyncProvider {
     let rev: string | undefined;
     const metaHeader = headerOf(res, "dropbox-api-result");
     if (metaHeader) {
-      const meta = JSON.parse(metaHeader) as { rev?: string };
-      rev = meta.rev;
+      // The header is server/intermediary-supplied: a malformed value
+      // must not escape as a raw SyntaxError — via the marker reads
+      // it wedged whole sync runs (audit run-2). Treat the rev as
+      // unknown and let the body decide the outcome, mirroring
+      // jsonOf's defensive parsing in http.ts.
+      try {
+        const meta = JSON.parse(metaHeader) as { rev?: unknown } | null;
+        if (meta && typeof meta.rev === "string") rev = meta.rev;
+      } catch {
+        rev = undefined;
+      }
     }
     return { bytes: new Uint8Array(res.arrayBuffer), rev };
   }
@@ -241,7 +269,22 @@ export class DropboxProvider implements SyncProvider {
    * moved them); a name conflict at the destination is a layout
    * halt, not an error loop (M4).
    */
-  async prepareLayout(expectedVaultId: string | null): Promise<LayoutOutcome> {
+  async prepareLayout(
+    expectedVaultId: string | null,
+    shouldStop?: () => boolean,
+  ): Promise<LayoutOutcome> {
+    try {
+      return await this.prepareLayoutInner(expectedVaultId, shouldStop);
+    } catch (err) {
+      if (err instanceof LayoutStopped) return { status: "stopped" };
+      throw err;
+    }
+  }
+
+  private async prepareLayoutInner(
+    expectedVaultId: string | null,
+    shouldStop?: () => boolean,
+  ): Promise<LayoutOutcome> {
     if (this.layoutSettled) return { status: "ready" };
 
     // Already in the folder layout — but a migration may have left
@@ -260,11 +303,13 @@ export class DropboxProvider implements SyncProvider {
       ) {
         const staging = this.stagingPath(expectedVaultId);
         if ((await this.listTopLevelOrEmpty(staging)).length > 0) {
+          throwIfLayoutStopped(shouldStop);
           const merged = await this.mergeStagingInto(
             staging,
             this.rootPath,
             true,
             expectedVaultId,
+            shouldStop,
           );
           if (merged === "blocked") {
             return { status: "halt", reason: "blocked" };
@@ -277,12 +322,14 @@ export class DropboxProvider implements SyncProvider {
           rootProbe.formatVersion === 2 &&
           rootProbe.migration !== "done"
         ) {
-          const clean = await this.sweepRootInto(expectedVaultId, this.rootPath);
+          throwIfLayoutStopped(shouldStop);
+          const clean = await this.sweepRootInto(expectedVaultId, this.rootPath, shouldStop);
           // The tombstone flips to "done" only when the root is
           // actually empty of legacy content (round 5, finding 2):
           // while anything remains, "in-progress" keeps this branch
           // sweeping on later runs.
           if (clean) {
+            throwIfLayoutStopped(shouldStop);
             await this.finishMigration(expectedVaultId, rootProbe.createdAt);
           }
         }
@@ -312,6 +359,7 @@ export class DropboxProvider implements SyncProvider {
       // id): neither is live content a fresh device could adopt.
       // A tombstone in particular must not block creating a new
       // vault on this account (review round 2, H-A).
+      throwIfLayoutStopped(shouldStop);
       return this.freshLayout();
     }
 
@@ -324,6 +372,7 @@ export class DropboxProvider implements SyncProvider {
         expectedVaultId,
         { rev: root.rev },
         root.createdAt,
+        shouldStop,
       );
     }
 
@@ -340,7 +389,7 @@ export class DropboxProvider implements SyncProvider {
         return { status: "halt", reason: "renamed", foundFolder: sibling };
       }
       if (root.migration === "done") return this.freshLayout();
-      return this.runMigration(expectedVaultId, "already", root.createdAt);
+      return this.runMigration(expectedVaultId, "already", root.createdAt, shouldStop);
     }
 
     // The root holds nothing of ours: no marker, or another vault's
@@ -356,7 +405,7 @@ export class DropboxProvider implements SyncProvider {
       if (sibling !== null) {
         return { status: "halt", reason: "renamed", foundFolder: sibling };
       }
-      return this.runMigration(expectedVaultId, "create", staging.createdAt);
+      return this.runMigration(expectedVaultId, "create", staging.createdAt, shouldStop);
     }
 
     const sibling = await this.findSiblingWithMarker(expectedVaultId);
@@ -386,8 +435,9 @@ export class DropboxProvider implements SyncProvider {
     vaultId: string,
     tombstone: { rev?: string } | "already" | "create",
     createdAt?: string,
+    shouldStop?: () => boolean,
   ): Promise<LayoutOutcome> {
-    const result = await this.migrateIntoFolder(vaultId, tombstone, createdAt);
+    const result = await this.migrateIntoFolder(vaultId, tombstone, createdAt, shouldStop);
     if (result.kind === "blocked") return { status: "halt", reason: "blocked" };
     if (result.kind === "renamed") {
       return { status: "halt", reason: "renamed", foundFolder: result.folder };
@@ -409,6 +459,7 @@ export class DropboxProvider implements SyncProvider {
     vaultId: string,
     tombstone: { rev?: string } | "already" | "create",
     createdAt?: string,
+    shouldStop?: () => boolean,
   ): Promise<MigrateResult> {
     const staging = this.stagingPath(vaultId);
     const stagingMarker = `${staging}/${MARKER_FILE_NAME}`;
@@ -491,14 +542,15 @@ export class DropboxProvider implements SyncProvider {
     // and produce a second folder with the same vault id. Look for
     // the finished folder before moving anything.
     if (!stagingPreExisted && !wePlacedTombstone) {
-      const rescued = await this.rescueStaging(staging, vaultId, createdAt);
+      const rescued = await this.rescueStaging(staging, vaultId, createdAt, shouldStop);
       if (rescued !== "none") return rescued;
     }
 
     // 3. Move the root's content into staging (the sweep skips the
     // tombstone, the staging folder itself, and any folder holding
     // a marker — M1).
-    await this.sweepRootInto(vaultId, staging);
+    throwIfLayoutStopped(shouldStop);
+    await this.sweepRootInto(vaultId, staging, shouldStop);
 
     // 4. The staging marker must still be there. If a concurrent
     // device finished first, it renamed the shared staging folder
@@ -509,7 +561,7 @@ export class DropboxProvider implements SyncProvider {
     // marker-less vault folder (round 2, H-C).
     const stagedMarker = await this.markerIdAt(stagingMarker);
     if (!(stagedMarker.state === "ok" && stagedMarker.vaultId === vaultId)) {
-      const rescued = await this.rescueStaging(staging, vaultId, createdAt);
+      const rescued = await this.rescueStaging(staging, vaultId, createdAt, shouldStop);
       return rescued === "none" ? { kind: "blocked" } : rescued;
     }
 
@@ -519,7 +571,7 @@ export class DropboxProvider implements SyncProvider {
     // always safe; renaming into a second folder with the same
     // vault id is not.
     {
-      const rescued = await this.rescueStaging(staging, vaultId, createdAt);
+      const rescued = await this.rescueStaging(staging, vaultId, createdAt, shouldStop);
       if (rescued !== "none") return rescued;
     }
 
@@ -528,6 +580,7 @@ export class DropboxProvider implements SyncProvider {
     // proving the destination is ours (round 2, H-B). A destination
     // without a marker receives staging's marker (M-c); one holding
     // a foreign or unreadable marker is never poured into.
+    throwIfLayoutStopped(shouldStop);
     try {
       await this.rpc("files/move_v2", {
         from_path: staging,
@@ -556,6 +609,7 @@ export class DropboxProvider implements SyncProvider {
           this.rootPath,
           dest.state === "ok",
           vaultId,
+          shouldStop,
         );
         if (merged === "blocked") return { kind: "blocked" };
       } else {
@@ -567,7 +621,8 @@ export class DropboxProvider implements SyncProvider {
     // during the migration is swept in too (round 2, M-d). Anything
     // arriving later than this stays at the root, protected by the
     // tombstone; it is never planned against the folder.
-    const sweptClean = await this.sweepRootInto(vaultId, this.rootPath);
+    throwIfLayoutStopped(shouldStop);
+    const sweptClean = await this.sweepRootInto(vaultId, this.rootPath, shouldStop);
 
     // 7. The folder must observably hold OUR marker before success
     // is reported (H-C, M-2).
@@ -579,7 +634,10 @@ export class DropboxProvider implements SyncProvider {
     // tombstone only flips to "done" on a clean sweep (round 5,
     // finding 2); a leftover keeps it "in-progress" so the
     // folder-marker branch keeps sweeping on later runs.
-    if (sweptClean) await this.finishMigration(vaultId, createdAt);
+    if (sweptClean) {
+      throwIfLayoutStopped(shouldStop);
+      await this.finishMigration(vaultId, createdAt);
+    }
     return { kind: "migrated" };
   }
 
@@ -603,10 +661,12 @@ export class DropboxProvider implements SyncProvider {
   private async sweepRootInto(
     vaultId: string,
     destApiPath: string,
+    shouldStop?: () => boolean,
   ): Promise<boolean> {
     const stagingPrefix = pathKey(".vaultnest-migrating-");
     let clean = true;
     for (const entry of await this.listTopLevel("")) {
+      throwIfLayoutStopped(shouldStop);
       if (pathKey(entry.name) === pathKey(MARKER_FILE_NAME)) continue;
       if (pathKey(entry.name).startsWith(stagingPrefix)) continue;
       if (pathKey(`/${entry.name}`) === pathKey(destApiPath)) continue;
@@ -677,6 +737,7 @@ export class DropboxProvider implements SyncProvider {
     destApiPath: string,
     destHasMarker: boolean,
     vaultId: string,
+    shouldStop?: () => boolean,
   ): Promise<"done" | "blocked"> {
     const entries = await this.listTopLevelOrEmpty(staging);
     const isMarker = (name: string): boolean =>
@@ -694,6 +755,7 @@ export class DropboxProvider implements SyncProvider {
       ...entries.filter((e) => isMarker(e.name)),
     ];
     for (const entry of ordered) {
+      throwIfLayoutStopped(shouldStop);
       if (isMarker(entry.name) && destHasMarker) continue;
       const result = await this.moveEntryDeep(
         `${staging}/${entry.name}`,
@@ -787,19 +849,23 @@ export class DropboxProvider implements SyncProvider {
     staging: string,
     vaultId: string,
     createdAt?: string,
+    shouldStop?: () => boolean,
   ): Promise<MigrateResult | "none"> {
     const elsewhere = await this.finishedFolderElsewhere(vaultId);
     if (elsewhere === null) return "none";
     if (elsewhere.kind === "blocked") return { kind: "blocked" };
     const dest =
       elsewhere.kind === "ours" ? this.rootPath : `/${elsewhere.folder}`;
-    const merged = await this.mergeStagingInto(staging, dest, true, vaultId);
+    const merged = await this.mergeStagingInto(staging, dest, true, vaultId, shouldStop);
     if (merged === "blocked") return { kind: "blocked" };
     // Sweep the root into the finished folder before calling the
     // migration done (round 5, finding 5): a legacy file still at
     // the root under a "done" tombstone would never be swept again.
-    const clean = await this.sweepRootInto(vaultId, dest);
-    if (clean) await this.finishMigration(vaultId, createdAt);
+    const clean = await this.sweepRootInto(vaultId, dest, shouldStop);
+    if (clean) {
+      throwIfLayoutStopped(shouldStop);
+      await this.finishMigration(vaultId, createdAt);
+    }
     return elsewhere.kind === "ours"
       ? { kind: "migrated" }
       : { kind: "renamed", folder: elsewhere.folder };

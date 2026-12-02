@@ -34,6 +34,10 @@ export interface TripletBuildDeps {
    *  errors are NOT reported here: they abort the build instead,
    *  because they affect every file, not just this one. */
   onHashError?: (path: string, err: unknown) => void;
+  /** Cooperative stop (service disposed mid-build): the per-key loop
+   *  breaks before the next remote download. The result is partial;
+   *  the caller checks its own stop state before planning with it. */
+  shouldStop?: () => boolean;
 }
 
 export async function buildTriplets(deps: TripletBuildDeps): Promise<FileTriplet[]> {
@@ -106,6 +110,7 @@ export async function buildTriplets(deps: TripletBuildDeps): Promise<FileTriplet
 
   const triplets: FileTriplet[] = [];
   for (const key of [...keys].sort()) {
+    if (deps.shouldStop?.()) break;
     const localInfo = localByKey.get(key);
     const remoteEntry = remoteByKey.get(key);
     const baseInfo = baseByKey.get(key);

@@ -20,7 +20,7 @@
     "typecheck": "tsc -noEmit -skipLibCheck"
   },
   "type": "module",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "dependencies": {
     "node-diff3": "^4.0.0"
   }

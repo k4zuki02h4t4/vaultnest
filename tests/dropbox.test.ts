@@ -30,6 +30,8 @@ class FakeDropbox {
   onListFolder: ((path: string) => void) | null = null;
   /** Answer copy-name moves with a malformed-path error (L3). */
   failCopyMoves = false;
+  /** Answer downloads with this dropbox-api-result header verbatim. */
+  resultHeaderOverride: string | null = null;
   private pendingPages = new Map<
     string,
     { entries: Record<string, unknown>[]; offset: number; limit: number }
@@ -210,7 +212,7 @@ class FakeDropbox {
         }
         return json(409, { error_summary: "path/not_found/..." });
       }
-      const meta = JSON.stringify({ rev: f.rev, path_display: key });
+      const meta = this.resultHeaderOverride ?? JSON.stringify({ rev: f.rev, path_display: key });
       return {
         status: 200,
         headers: { "Dropbox-API-Result": meta },
@@ -473,6 +475,20 @@ describe("DropboxProvider", () => {
     await expect(provider.download("nope.md")).rejects.toMatchObject({ code: "not-found" });
   });
 
+  it("a malformed dropbox-api-result header resolves with an unknown rev (audit run-2)", async () => {
+    const fake = new FakeDropbox();
+    const { provider } = await connectedProvider(fake);
+    await provider.upload("a.md", utf8("v1"), { mode: "create" });
+    fake.resultHeaderOverride = "{not json";
+    const got = await provider.download("a.md");
+    expect(fromUtf8(got.bytes)).toBe("v1");
+    expect(got.rev).toBeUndefined();
+    // A header that parses to a non-object is just as unknown.
+    fake.resultHeaderOverride = "null";
+    const got2 = await provider.download("a.md");
+    expect(got2.rev).toBeUndefined();
+  });
+
   it("delete removes; deleting again maps to not-found", async () => {
     const fake = new FakeDropbox();
     fake.seed("/Vault/a.md", "x");
@@ -565,6 +581,32 @@ describe("DropboxProvider folder layout (0.2.0)", () => {
     fake.seed("/Vault/.vaultnest.json", marker("v1"));
     const { provider } = await connectedProvider(fake);
     await expect(provider.prepareLayout("v1")).resolves.toEqual({ status: "ready" });
+  });
+
+  it("prepareLayout survives a malformed marker download header (audit run-2)", async () => {
+    const fake = new FakeDropbox();
+    fake.seed("/Vault/.vaultnest.json", marker("v1"));
+    fake.resultHeaderOverride = "{broken";
+    const { provider } = await connectedProvider(fake);
+    await expect(provider.prepareLayout("v1")).resolves.toEqual({ status: "ready" });
+  });
+
+  it("prepareLayout reports stopped when shouldStop fires, and a later run resumes the migration (audit run-2)", async () => {
+    const fake = new FakeDropbox();
+    fake.seed("/.vaultnest.json", marker("v1"));
+    fake.seed("/note.md", "hello");
+    const { provider } = await connectedProvider(fake);
+    await expect(provider.prepareLayout("v1", () => true)).resolves.toEqual({
+      status: "stopped",
+    });
+    // Nothing was moved into the vault folder: the migration stopped
+    // between steps and the legacy content is still at the root.
+    expect(fake.files.has("/Vault/note.md")).toBe(false);
+    expect(fake.files.has("/note.md")).toBe(true);
+    // The layout was left unsettled, so a later run without the stop
+    // completes the same migration.
+    await expect(provider.prepareLayout("v1")).resolves.toEqual({ status: "migrated" });
+    expect(fake.files.has("/Vault/note.md")).toBe(true);
   });
 
   it("prepareLayout migrates the legacy root layout when the id matches", async () => {

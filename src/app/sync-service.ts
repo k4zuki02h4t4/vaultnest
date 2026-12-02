@@ -124,7 +124,8 @@ const RUN_CACHE_TOTAL_LIMIT = 50 * 1024 * 1024;
  * download/merge operations (review N23). Uploads and deletes invalidate
  * their entry. Bounded so a large vault cannot exhaust mobile memory.
  */
-export class RunCacheProvider implements SyncProvider {  private cache = new Map<string, { rev?: string; bytes: Uint8Array }>();
+export class RunCacheProvider implements SyncProvider {
+  private cache = new Map<string, { rev?: string; bytes: Uint8Array }>();
   private totalBytes = 0;
 
   constructor(private readonly inner: SyncProvider) {}
@@ -135,10 +136,13 @@ export class RunCacheProvider implements SyncProvider {  private cache = new Map
   get capabilities(): ProviderCapabilities {
     return this.inner.capabilities;
   }
-  prepareLayout(expectedVaultId: string | null): Promise<LayoutOutcome> {
+  prepareLayout(
+    expectedVaultId: string | null,
+    shouldStop?: () => boolean,
+  ): Promise<LayoutOutcome> {
     // Layout work must reach the real provider; a provider without it
     // is trivially ready.
-    if (this.inner.prepareLayout) return this.inner.prepareLayout(expectedVaultId);
+    if (this.inner.prepareLayout) return this.inner.prepareLayout(expectedVaultId, shouldStop);
     return Promise.resolve({ status: "ready" });
   }
   listAll(): Promise<RemoteEntry[]> {
@@ -562,7 +566,11 @@ export class SyncService {
       // provably this vault's, and halting rather than touching
       // another vault's content.
       if (provider.prepareLayout) {
-        const layout = await provider.prepareLayout(base.vaultId);
+        const layout = await provider.prepareLayout(base.vaultId, () => this.disposed);
+        // Disposal during layout preparation abandons the run before
+        // anything else is read or written: a disposed service must
+        // not surface halts or continue into the scan (audit run-2).
+        if (this.disposed || layout.status === "stopped") return;
         if (layout.status === "halt") {
           const situation: Situation =
             layout.reason === "renamed"
@@ -591,6 +599,7 @@ export class SyncService {
       const tScan = Date.now();
       const scan = await this.deps.local.scan(base, maxBytes);
       const scanMs = Date.now() - tScan;
+      if (this.disposed) return;
       this.lastOversized = scan.oversized;
       this.lastBlocked = [...scan.collided];
       if (scan.collided.length > 0) {
@@ -603,6 +612,7 @@ export class SyncService {
       const tRemote = Date.now();
       const remoteAll = await provider.listAll();
       const remoteMs = Date.now() - tRemote;
+      if (this.disposed) return;
       // The same exclusions as the local scan apply to the remote side:
       // config files and OS junk in the remote folder are not vault
       // content and must never be downloaded or deleted (review N1).
@@ -636,6 +646,10 @@ export class SyncService {
         base.vaultId = markerRead.marker.vaultId;
       } else {
         base.vaultId = base.vaultId ?? crypto.randomUUID();
+        // The marker upload is a remote mutation: never perform it
+        // for a service disposed while the reads above were in
+        // flight (audit run-2).
+        if (this.disposed) return;
         await writeMarker(provider, newMarker(base.vaultId));
       }
 
@@ -686,7 +700,12 @@ export class SyncService {
           hashFailures.push(path);
           logger.warn(`remote file blocked for this run (download failed): ${path}: ${String(err)}`);
         },
+        shouldStop: () => this.disposed,
       });
+      // A stopped build is partial: planning with it could mistake
+      // unbuilt triplets for deletions. The disposed service simply
+      // abandons the run (audit run-2).
+      if (this.disposed) return;
       if (hashFailures.length > 0) {
         const seen = new Set(this.lastBlocked.map((p) => keyOfPath(p)));
         for (const p of hashFailures) {

@@ -72,6 +72,12 @@ export type LayoutOutcome =
   | { status: "ready" }
   /** Legacy root-level content was moved into the vault's folder. */
   | { status: "migrated" }
+  /**
+   * The caller's shouldStop fired mid-preparation: the layout is
+   * left unsettled (an interrupted migration resumes on a later
+   * run), and the caller abandons the run without surfacing a halt.
+   */
+  | { status: "stopped" }
   | {
       status: "halt";
       /**
@@ -100,7 +106,10 @@ export interface SyncProvider {
    * when it has never synced. Optional: providers without a shared
    * storage root omit it.
    */
-  prepareLayout?(expectedVaultId: string | null): Promise<LayoutOutcome>;
+  prepareLayout?(
+    expectedVaultId: string | null,
+    shouldStop?: () => boolean,
+  ): Promise<LayoutOutcome>;
 
   listAll(): Promise<RemoteEntry[]>;
   listChanges(cursor: string | null): Promise<ChangeBatch>;
