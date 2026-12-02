@@ -3,215 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vault Nest — Obsidian の vault を Dropbox と同期するプラグイン</title>
-<meta name="description" content="Vault Nest は、Obsidian の vault を Dropbox と同期するコミュニティプラグインです。3方向マージと安全のためのガードで、大切なノートを失わないことをいちばん大事にしています。現在は開発中（バージョン 0.1.0）です。">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Vault Nest — Obsidian のノートを自分の Dropbox で同期する無料プラグイン</title>
+<meta name="description" content="Vault Nest は、Obsidian の vault を自分の Dropbox と同期する無料・オープンソースのコミュニティプラグインです。PC とスマホで自動同期し、同時に編集しても変更が消えにくい設計です。">
 <link rel="canonical" href="https://k4zuki02h4t4.github.io/vaultnest/">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f7f5ef" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#141815" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5c4f'/%3E%3Cpath d='M7 15c0 6 4 10 9 10s9-4 9-10' fill='none' stroke='%23f7f5ef' stroke-width='2.5' stroke-linecap='round'/%3E%3Cpath d='M10 16c1.5 3 3.5 4.5 6 4.5s4.5-1.5 6-4.5' fill='none' stroke='%23f7f5ef' stroke-width='2' stroke-linecap='round'/%3E%3Crect x='12' y='6' width='8' height='9' rx='1.5' fill='%23f7f5ef'/%3E%3C/svg%3E">
-<style>
-/* ===== Shared visual system (same block in privacy-policy.html) ===== */
-:root {
-  --bg: #f7f5ef;
-  --surface: #ffffff;
-  --surface-2: #eeebe2;
-  --text: #1f2421;
-  --muted: #4b524d;
-  --line: #d6d2c6;
-  --accent: #1d5c4f;
-  --accent-strong: #154438;
-  --on-accent: #ffffff;
-  --note-bg: #fbf1dc;
-  --note-line: #a8691a;
-
-  --s1: 0.25rem; --s2: 0.5rem; --s3: 0.75rem; --s4: 1rem;
-  --s5: 1.5rem;  --s6: 2rem;   --s7: 3rem;    --s8: 4.5rem;
-
-  --fs-sm: 0.875rem;
-  --fs-base: 1rem;
-  --fs-md: 1.125rem;
-  --fs-lg: clamp(1.25rem, 1.1rem + 0.6vw, 1.5rem);
-  --fs-xl: clamp(1.5rem, 1.25rem + 1vw, 2rem);
-  --fs-2xl: clamp(2rem, 1.5rem + 2.2vw, 3rem);
-
-  --radius: 10px;
-  --measure: 42rem;
-  --wide: 68rem;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #141815;
-    --surface: #1c211e;
-    --surface-2: #232925;
-    --text: #e8ebe7;
-    --muted: #b4bbb5;
-    --line: #38403a;
-    --accent: #84cbb6;
-    --accent-strong: #a6dccb;
-    --on-accent: #0f1a16;
-    --note-bg: #2b2416;
-    --note-line: #d9a24f;
-  }
-}
-*, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: system-ui, -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
-  font-size: var(--fs-base);
-  line-height: 1.8;
-  overflow-wrap: anywhere;
-  line-break: strict;
-}
-h1, h2, h3 { line-height: 1.35; margin: 0 0 var(--s4); font-weight: 700; }
-h1 { font-size: var(--fs-2xl); letter-spacing: 0.01em; }
-h2 { font-size: var(--fs-xl); }
-h3 { font-size: var(--fs-md); }
-p, ul, ol, dl, table { margin: 0 0 var(--s4); }
-ul, ol { padding-left: 1.5em; }
-li + li { margin-top: var(--s2); }
-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.9em;
-  background: var(--surface-2);
-  padding: 0.1em 0.35em;
-  border-radius: 4px;
-}
-a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
-a:hover { color: var(--accent-strong); text-decoration-thickness: 2px; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
-
-.skip-link {
-  position: absolute; left: var(--s4); top: -100px;
-  background: var(--accent); color: var(--on-accent);
-  padding: var(--s2) var(--s4); border-radius: var(--radius); z-index: 10;
-}
-.skip-link:focus { top: var(--s4); }
-
-.container { width: 100%; max-width: var(--wide); margin: 0 auto; padding: 0 var(--s4); }
-@media (min-width: 40rem) { .container { padding: 0 var(--s5); } }
-.prose { max-width: var(--measure); }
-
-/* Header */
-.site-header { border-bottom: 1px solid var(--line); }
-.site-header .container {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: var(--s2) var(--s5); padding-top: var(--s3); padding-bottom: var(--s3);
-}
-.brand {
-  display: inline-flex; align-items: center; gap: var(--s2);
-  color: var(--text); text-decoration: none; font-weight: 700; font-size: var(--fs-md);
-}
-.brand:hover { color: var(--text); }
-.brand svg { width: 32px; height: 32px; flex: none; }
-.site-nav ul { display: flex; flex-wrap: wrap; gap: 0 var(--s4); list-style: none; margin: 0; padding: 0; }
-.site-nav li + li { margin-top: 0; }
-.site-nav a {
-  display: inline-block; padding: var(--s2) 0; min-height: 44px; line-height: 28px;
-  color: var(--muted); text-decoration: none; font-size: var(--fs-sm);
-}
-.site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--accent); text-decoration: underline; }
-
-/* Sections */
-main { display: block; }
-.section { padding: var(--s7) 0; border-bottom: 1px solid var(--line); }
-.section:last-child { border-bottom: 0; }
-.section-lead { color: var(--muted); max-width: var(--measure); }
-.h-small { font-size: var(--fs-md); }
-.eyebrow { color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--s2); }
-
-/* Hero */
-.hero { padding: var(--s7) 0 var(--s7); }
-@media (min-width: 48rem) { .hero { padding: var(--s8) 0; } }
-.hero .lead { font-size: var(--fs-md); max-width: var(--measure); }
-.hero .en { color: var(--muted); font-size: var(--fs-sm); font-style: italic; }
-.actions { display: flex; flex-wrap: wrap; gap: var(--s3); margin: var(--s5) 0 0; }
-.button {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-height: 44px; padding: var(--s2) var(--s5);
-  border-radius: var(--radius); border: 2px solid var(--accent);
-  font-weight: 700; text-decoration: none;
-}
-.button-primary { background: var(--accent); color: var(--on-accent); }
-.button-primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
-.button-secondary { background: transparent; color: var(--accent); }
-.button-secondary:hover { background: var(--surface-2); }
-
-/* Callout */
-.note {
-  background: var(--note-bg); border-left: 4px solid var(--note-line);
-  border-radius: 0 var(--radius) var(--radius) 0;
-  padding: var(--s4) var(--s5); margin: var(--s5) 0; max-width: var(--measure);
-}
-.note > :last-child { margin-bottom: 0; }
-.note-title { font-weight: 700; margin-bottom: var(--s2); }
-.summary {
-  background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent);
-  border-radius: 0 var(--radius) var(--radius) 0;
-  padding: var(--s4) var(--s5); margin: var(--s5) 0; max-width: var(--measure);
-}
-.summary > :last-child { margin-bottom: 0; }
-
-/* Cards */
-.grid { display: grid; gap: var(--s4); grid-template-columns: 1fr; list-style: none; padding: 0; margin: var(--s5) 0 0; }
-.grid > li + li { margin-top: 0; }
-@media (min-width: 40rem) { .grid { grid-template-columns: repeat(2, 1fr); } }
-@media (min-width: 64rem) { .grid-3 { grid-template-columns: repeat(3, 1fr); } }
-.card {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: var(--s5);
-}
-.card h3 { margin-bottom: var(--s2); }
-.card p { margin: 0; color: var(--muted); }
-
-/* Steps */
-.steps { counter-reset: step; list-style: none; padding: 0; max-width: var(--measure); }
-.steps > li { counter-increment: step; position: relative; padding-left: 2.75rem; }
-.steps > li + li { margin-top: var(--s3); }
-.steps > li::before {
-  content: counter(step); position: absolute; left: 0; top: 0.15em;
-  width: 1.9rem; height: 1.9rem; border-radius: 50%;
-  background: var(--accent); color: var(--on-accent);
-  font-weight: 700; font-size: var(--fs-sm); line-height: 1.9rem; text-align: center;
-}
-.subsection { margin-top: var(--s6); }
-.subsection:first-of-type { margin-top: var(--s5); }
-
-/* Definition list */
-.defs { max-width: var(--measure); }
-.defs dt { font-weight: 700; }
-.defs dd { margin: 0 0 var(--s4); color: var(--muted); }
-
-/* Table */
-.table-wrap { overflow-x: auto; margin: 0 0 var(--s4); max-width: var(--measure); }
-table { border-collapse: collapse; width: 100%; min-width: 32rem; font-size: var(--fs-sm); margin: 0; }
-caption { text-align: left; font-weight: 700; padding-bottom: var(--s2); font-size: var(--fs-base); }
-th, td { border: 1px solid var(--line); padding: var(--s2) var(--s3); text-align: left; vertical-align: top; }
-thead th { background: var(--surface-2); }
-tbody th { font-weight: 700; background: var(--surface); }
-td { background: var(--surface); }
-
-/* Footer */
-.site-footer { border-top: 1px solid var(--line); padding: var(--s6) 0; color: var(--muted); font-size: var(--fs-sm); }
-.site-footer ul { display: flex; flex-wrap: wrap; gap: 0 var(--s5); list-style: none; padding: 0; margin: 0 0 var(--s3); }
-.site-footer li + li { margin-top: 0; }
-.site-footer a { display: inline-block; min-height: 44px; line-height: 44px; }
-.site-footer p { margin: 0; }
-
-/* Motion: only cheap color changes, and only when the user allows motion */
-@media (prefers-reduced-motion: no-preference) {
-  html { scroll-behavior: smooth; }
-  a, .button { transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease; }
-}
-@media print {
-  .site-nav, .skip-link, .actions { display: none; }
-  .section { padding: var(--s5) 0; }
-  a { color: inherit; }
-}
-</style>
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230f1f3d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 8 0 0 0 18 0'/%3E%3Cpath d='M7 13.5a5 4.5 0 0 0 10 0'/%3E%3Crect x='9' y='3' width='6' height='7' rx='1'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 <a class="skip-link" href="#main">本文へ移動</a>
@@ -219,192 +17,247 @@ td { background: var(--surface); }
 <header class="site-header">
   <div class="container">
     <a class="brand" href="./" aria-label="Vault Nest トップページ">
-      <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#1d5c4f"/><path d="M7 15c0 6 4 10 9 10s9-4 9-10" fill="none" stroke="#f7f5ef" stroke-width="2.5" stroke-linecap="round"/><path d="M10 16c1.5 3 3.5 4.5 6 4.5s4.5-1.5 6-4.5" fill="none" stroke="#f7f5ef" stroke-width="2" stroke-linecap="round"/><rect x="12" y="6" width="8" height="9" rx="1.5" fill="#f7f5ef"/></svg>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 8 0 0 0 18 0"/><path d="M7 13.5a5 4.5 0 0 0 10 0"/><rect x="9" y="3" width="6" height="7" rx="1"/></svg>
       <span>Vault Nest</span>
     </a>
-    <nav class="site-nav" aria-label="ページ内の目次">
+    <nav class="site-nav" aria-label="サイト内ナビゲーション">
       <ul>
-        <li><a href="#features">特徴</a></li>
-        <li><a href="#safety">同期のしくみ</a></li>
-        <li><a href="#usage">使い方</a></li>
+        <li><a href="#answers">安心のしくみ</a></li>
+        <li><a href="#evidence">根拠</a></li>
         <li><a href="#limits">制限</a></li>
-        <li><a href="#install">導入</a></li>
-        <li><a href="#support">寄付</a></li>
+        <li><a href="#leaving">やめるとき</a></li>
+        <li><a href="#faq">よくある質問</a></li>
+        <li><a href="#start">はじめ方</a></li>
       </ul>
     </nav>
   </div>
 </header>
 
 <main id="main" tabindex="-1">
+
+  <!-- Hero -->
   <section class="hero" aria-labelledby="hero-title">
     <div class="container">
-      <p class="eyebrow">Obsidian コミュニティプラグイン</p>
-      <h1 id="hero-title">Vault Nest</h1>
-      <p class="lead">Vault Nest は、Obsidian の vault（ノートをまとめて保存しているフォルダ）を Dropbox と同期するプラグインです。PC とモバイルの両方で動きます。大切なノートを失わないことを、いちばん大事にしています。</p>
-      <p class="en" lang="en">Vault Nest syncs your Obsidian vault with Dropbox, with three-way merge and safety guards.</p>
-
-      <div class="note" role="note" aria-labelledby="dev-note-title">
-        <p class="note-title" id="dev-note-title">開発中のソフトウェアです（バージョン 0.1.0）</p>
-        <p>まだ Obsidian のコミュニティプラグインの一覧には掲載されていません。試す場合は、必ず vault のバックアップを取ってから使ってください。</p>
-      </div>
+      <p class="eyebrow">Obsidian コミュニティプラグイン・無料・オープンソース</p>
+      <h1 id="hero-title">PC とスマホのノートを、自分の Dropbox で同期する。</h1>
+      <p class="lead">Vault Nest は、Obsidian の vault（ノートをまとめて保存しているフォルダ）を Dropbox と同期するプラグインです。編集すると自動で同期し、2台で同時に直しても変更が消えにくいようにつくっています。</p>
 
       <div class="actions">
-        <a class="button button-primary" href="#install">導入方法を見る</a>
-        <a class="button button-secondary" href="https://github.com/k4zuki02h4t4/vaultnest">GitHub のリポジトリ</a>
+        <a class="button button-primary" href="https://community.obsidian.md/plugins/vaultnest">
+          Obsidian のコミュニティプラグインから入れる
+          <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+        </a>
+        <a class="link-quiet" href="https://github.com/k4zuki02h4t4/vaultnest">GitHub でコードを見る</a>
+      </div>
+      <p class="cta-note">全機能無料・広告なし・利用データの送信なし。別途 Dropbox アカウントが必要です。</p>
+
+      <div class="callout" role="note" aria-labelledby="dev-note-title">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        <div>
+          <p class="callout-title" id="dev-note-title">開発中のソフトウェアです（バージョン 0.3.7）</p>
+          <p>試す場合は、必ず vault のバックアップを取ってから使ってください。</p>
+        </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="features" aria-labelledby="features-title">
+  <!-- Concern → answer -->
+  <section class="section section-alt" id="answers" aria-labelledby="answers-title">
     <div class="container">
-      <h2 id="features-title">特徴</h2>
-      <p class="section-lead">編集すると自動で同期します。複数の端末で同じファイルを編集しても、どちらかの変更が消えないようにつくっています。</p>
-      <ul class="grid grid-3">
-        <li class="card">
-          <h3>Dropbox の専用フォルダだけを使う</h3>
-          <p>Dropbox の App Folder（<code>アプリ/VaultNest Obsidian</code>）だけにアクセスします。Dropbox 全体へのアクセスは求めません。</p>
-        </li>
-        <li class="card">
-          <h3>自動で同期</h3>
-          <p>Obsidian の起動時、編集が止まってから数秒後、Obsidian に戻ってきたときに同期します。リボンのアイコンやコマンドパレットから手動でも同期できます。</p>
-        </li>
-        <li class="card">
-          <h3>3方向マージ</h3>
-          <p>同じ Markdown ファイルを複数の端末で編集しても、重ならない変更は自動でまとめます。frontmatter（ファイルの先頭に書く設定部分）も項目ごとにまとめます。</p>
-        </li>
-        <li class="card">
-          <h3>競合コピー</h3>
-          <p>自動でまとめられない編集は、どちらかを消すのではなく、競合コピーとして別のファイルに残します。</p>
-        </li>
-        <li class="card">
-          <h3>安全のためのガード</h3>
-          <p>大量の削除を含む同期は実行前に確認します。別の vault のフォルダとは同期しません。おかしな状態に気づいたら、ファイルを消さずに同期を止めます。</p>
-        </li>
-        <li class="card">
-          <h3>トークンは端末の中だけ</h3>
-          <p>Dropbox のアクセストークン（接続を許可されたことを示す鍵のようなデータ）は、Obsidian の SecretStorage にだけ保存します。vault 内のファイルには書きません。</p>
-        </li>
-        <li class="card">
-          <h3>PC・モバイル両対応</h3>
-          <p>同じプラグインが、デスクトップ版とモバイル版の Obsidian で動きます。</p>
-        </li>
-        <li class="card">
-          <h3>端末ごとに止められる</h3>
-          <p>Dropbox アプリや Dropsync など、別の方法ですでに同期している端末では、その端末だけ同期を止めておけます。</p>
-        </li>
-        <li class="card">
-          <h3>英語・日本語対応</h3>
-          <p>Obsidian の表示言語に合わせて、画面の言葉が英語と日本語で切り替わります。</p>
-        </li>
-      </ul>
-    </div>
-  </section>
-
-  <section class="section" id="safety" aria-labelledby="safety-title">
-    <div class="container">
-      <h2 id="safety-title">同期のしくみと安全への備え</h2>
+      <h2 id="answers-title">同期の心配ごとに、しくみで応えます</h2>
       <p class="section-lead">同期は便利な反面、ひとつの誤りがすべての端末に広がるおそれがあります。Vault Nest は、迷ったときはファイルを消さずに同期を止めることを基本にしています。</p>
 
-      <dl class="defs">
-        <dt>3方向マージで変更をまとめる</dt>
-        <dd>3方向マージとは、変更する前の共通の内容と、2つの端末それぞれの変更を見比べてまとめる方法です。変更した場所が重なっていなければ、両方の変更を自動で残します。</dd>
+      <ul class="qa-list">
+        <li>
+          <article class="qa" aria-labelledby="qa1-title">
+            <p class="qa-concern">「設定が難しそう。毎回手で同期するのも面倒」</p>
+            <h3 id="qa1-title"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg><span>接続したら、あとは自動で同期</span></h3>
+            <ul>
+              <li>接続は、ブラウザで Dropbox のアクセスを許可するだけです。</li>
+              <li>入力が止まってから約2秒後、Obsidian を開いたとき、画面に戻ったときに同期します。</li>
+              <li>開いたままのときは、30秒ごとに同期します。</li>
+            </ul>
+          </article>
+        </li>
+        <li>
+          <article class="qa" aria-labelledby="qa2-title">
+            <p class="qa-concern">「2台で同時に直したら、片方の変更が消えるのでは」</p>
+            <h3 id="qa2-title"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg><span>重ならない変更は自動でまとめる</span></h3>
+            <ul>
+              <li>変更前の共通の内容と、2台それぞれの変更を見比べてまとめます（3方向マージ）。</li>
+              <li>frontmatter（ファイルの先頭に書く設定部分）は、項目ごとにまとめます。</li>
+              <li>まとめられないときは、どちらも消さずに競合コピーとして残します。</li>
+            </ul>
+          </article>
+        </li>
+        <li>
+          <article class="qa" aria-labelledby="qa3-title">
+            <p class="qa-concern">「同期の失敗で、大切なノートが消えたら困る」</p>
+            <h3 id="qa3-title"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>消えにくい設計</span></h3>
+            <ul>
+              <li>20件を超える、または全体の10%を超える削除を含む同期は、実行前に確認します。</li>
+              <li>Dropbox 側のフォルダが消えたり空になったりしたときは、端末のファイルを消さずに同期を止めます。</li>
+              <li>目印のファイルで、同期済みの端末が別の vault のフォルダにつながるのを防ぎます。</li>
+              <li>初めての同期では、削除を行いません。</li>
+            </ul>
+          </article>
+        </li>
+        <li>
+          <article class="qa" aria-labelledby="qa4-title">
+            <p class="qa-concern">「ノートを誰かに見られないか」</p>
+            <h3 id="qa4-title"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>ノートの置き場所は、自分の Dropbox だけ</span></h3>
+            <ul>
+              <li>使うのは Dropbox の専用フォルダ（App Folder）だけです。Dropbox 全体へのアクセスは求めません。</li>
+              <li>ログイン情報（トークン）は、Obsidian の安全な保存領域（SecretStorage）にだけ保存します。</li>
+              <li>開発者のサーバーはありません。利用データの送信も広告もありません。</li>
+            </ul>
+          </article>
+        </li>
+      </ul>
+    </div>
+  </section>
 
-        <dt>まとめられないときは競合コピー</dt>
-        <dd>同じ場所が別々に書き換えられているなど、自動でまとめられない場合は、競合コピーとして残します。編集が上書きされて消えることはありません。</dd>
+  <!-- Evidence -->
+  <section class="section" id="evidence" aria-labelledby="evidence-title">
+    <div class="container">
+      <h2 id="evidence-title">個人開発だからこそ、確かめられる形で</h2>
+      <p class="section-lead">公開したばかりのため、利用者数などの実績はまだありません。その代わり、次の事実はどれも GitHub などの公開情報で確かめられます。</p>
 
-        <dt>大量の削除は先に確認</dt>
-        <dd>20件以上、または vault 全体の10%を超えるファイルを削除する同期は、実行する前に確認を求めます。</dd>
-
-        <dt>vault の取り違えを防ぐ目印</dt>
-        <dd>Dropbox 側のフォルダに目印のファイル（<code>.vaultnest.json</code>）を置き、別の vault のフォルダとは同期しません。</dd>
-
-        <dt>フォルダが消えたら同期を止める</dt>
-        <dd>Dropbox 側のフォルダが消えたり、空になって戻ってきたりした場合は、端末のファイルを消さずに同期を止めます。</dd>
+      <dl class="evidence">
+        <div>
+          <dt>Obsidian のコミュニティプラグイン一覧に掲載</dt>
+          <dd>
+            <p><time datetime="2026-12-02">2026年12月2日</time>に掲載されました。Obsidian の中から検索して入れられます。</p>
+            <p class="source">確認先：<a href="https://community.obsidian.md/plugins/vaultnest">Obsidian コミュニティプラグインのページ</a></p>
+          </dd>
+        </div>
+        <div>
+          <dt>セキュリティ監査を2回実施し、指摘はすべて修正</dt>
+          <dd>
+            <p>開発の工程の中で監査を2回行い、指摘された点はすべて直しました。第三者機関による監査や認定ではありません。</p>
+            <p class="source">確認先：<a href="https://github.com/k4zuki02h4t4/vaultnest/commits/main">GitHub の公開コミット履歴</a></p>
+          </dd>
+        </div>
+        <div>
+          <dt>自動テスト 240 件</dt>
+          <dd>
+            <p>同期・マージ・削除ガードなどの動きを、自動テストで確かめています。</p>
+            <p class="source">確認先：<a href="https://github.com/k4zuki02h4t4/vaultnest/tree/main/tests">リポジトリの tests フォルダ</a></p>
+          </dd>
+        </div>
+        <div>
+          <dt>配布ファイルの出どころを確認できる（アーティファクト・アテステーション）</dt>
+          <dd>
+            <p>配布しているファイルが、公開しているコードから GitHub 上で作られたことを確かめられる仕組みを使っています。</p>
+            <p class="source">確認先：<a href="https://github.com/k4zuki02h4t4/vaultnest/blob/main/.github/workflows/release.yml">リリースの手順（ワークフロー）</a></p>
+          </dd>
+        </div>
+        <div>
+          <dt>コードはすべて公開（MIT License）</dt>
+          <dd>
+            <p>何をしているかは、誰でもコードで確かめられます。</p>
+            <p class="source">確認先：<a href="https://github.com/k4zuki02h4t4/vaultnest/blob/main/LICENSE">ライセンス</a></p>
+          </dd>
+        </div>
       </dl>
-
-      <p class="prose">同期が止まったときは、通知に理由が表示されます。設定画面には、状況に応じた復旧用の操作（リンクをリセットする、この端末のファイルを正とする、目印ファイルを修復する）があります。</p>
     </div>
   </section>
 
-  <section class="section" id="usage" aria-labelledby="usage-title">
+  <!-- Honest limits -->
+  <section class="section section-alt" id="limits" aria-labelledby="limits-title">
     <div class="container">
-      <h2 id="usage-title">使い方</h2>
-
-      <div class="subsection">
-        <h3>1. Dropbox に接続する</h3>
-        <ol class="steps">
-          <li>Obsidian の「設定 &gt; Vault Nest」を開きます。</li>
-          <li>「Dropbox 接続」の「接続する」を押します。</li>
-          <li>ブラウザで Dropbox の認可画面が開くので、アクセスを許可します。</li>
-          <li>自動で Obsidian に戻り、接続が完了します。</li>
-        </ol>
-        <p class="prose">接続には OAuth 2.0（PKCE）という、パスワードを渡さずにアクセスを許可するためのしくみを使います。Dropbox のパスワードがプラグインに渡ることはありません。</p>
-      </div>
-
-      <div class="subsection">
-        <h3>2. 同期する</h3>
-        <p class="prose">接続が終われば、あとは自動で同期します。</p>
-        <ul class="prose">
-          <li>編集すると、入力が止まってから数秒後に同期します。</li>
-          <li>Obsidian を開いたときや、Obsidian の画面に戻ったときにも同期します。</li>
-          <li>いますぐ同期したいときは、リボンの同期アイコンか、コマンドパレットの「今すぐ同期」を使います。</li>
-        </ul>
-      </div>
-
-      <div class="subsection">
-        <h3>3. 別の方法と併用する</h3>
-        <p class="prose">Dropbox アプリや Dropsync など、別の方法でその vault を同期している端末では、設定の「この端末では同期を止める」をオンにします。ほかの端末では、そのまま Vault Nest で同期できます。</p>
-      </div>
-
-      <div class="subsection">
-        <h3>4. 接続を解除する</h3>
-        <p class="prose">設定の「Dropbox 接続」から接続を解除できます。解除すると、Dropbox 側の認可も取り消されます。</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="limits" aria-labelledby="limits-title">
-    <div class="container">
-      <h2 id="limits-title">現在の制限と開発状況</h2>
-      <p class="section-lead">Vault Nest はバージョン 0.1.0 の開発中のソフトウェアです。使う前に、次の点を確認してください。</p>
-      <ul class="prose">
-        <li>同期先は Dropbox だけです。次の候補として Google Drive を予定しています。</li>
-        <li><code>.obsidian</code> フォルダは同期しません。設定やプラグインの構成は、端末ごとに分かれます。</li>
-        <li>同期できるファイルの大きさの上限は、初期設定で 50 MB です。</li>
-        <li>暗号化はまだ実装していません。将来、オン・オフできる機能として追加する予定です。</li>
-        <li>Obsidian のコミュニティプラグインの一覧には、まだ掲載されていません。導入は手動です。</li>
+      <h2 id="limits-title">使う前に知っておいてほしいこと</h2>
+      <p class="section-lead">できないことも先にお伝えします。合わない場合は、ほかの方法を選んでください。</p>
+      <ul class="limits">
+        <li><strong>Dropbox のアカウントが必要です。</strong>アカウントがないと同期できません。同期先は、いまは Dropbox だけです。</li>
+        <li><strong><code>.obsidian</code> フォルダは同期しません。</strong>設定やプラグインの構成は、端末ごとに分かれます。</li>
+        <li><strong>同期できるファイルの大きさは、初期設定で 50 MB までです。</strong></li>
+        <li><strong>暗号化には、まだ対応していません。</strong>Dropbox に置いたデータの保護は、Dropbox 側の取り扱いに頼ることになります。将来、オン・オフできる機能として追加する予定です。</li>
+        <li><strong>Obsidian や Dropbox の公式プラグインではありません。</strong>個人が開発しているコミュニティプラグインです。</li>
+        <li><strong>開発中のソフトウェアです（バージョン 0.3.7）。</strong>試す前に、必ず vault のバックアップを取ってください。</li>
       </ul>
-      <div class="note" role="note">
-        <p>試す前に、必ず vault のバックアップを取ってください。</p>
+    </div>
+  </section>
+
+  <!-- Reassurance -->
+  <section class="section" id="leaving" aria-labelledby="leaving-title">
+    <div class="container prose">
+      <h2 id="leaving-title">やめたくなったら、いつでもやめられます</h2>
+      <p>Vault Nest を無効にしたり削除したりしても、vault のノートも、Dropbox 側のファイルも、そのまま残ります。消えるのは、同期のための内部の記録だけです。</p>
+      <p>設定の「Dropbox 接続」から接続を解除すると、Dropbox 側の認可も取り消されます。くわしい手順は、<a href="privacy-policy.html#p8">プライバシーポリシーの「利用をやめる方法とデータの削除」</a>にまとめています。</p>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="section section-alt" id="faq" aria-labelledby="faq-title">
+    <div class="container">
+      <h2 id="faq-title">よくある質問</h2>
+      <div class="faq">
+        <details>
+          <summary>本当に無料ですか？<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="answer">
+            <p>はい。すべての機能を無料で使えます。体験版ではなく、広告もありません。寄付は任意で、寄付をしてもしなくても機能に差はありません。</p>
+          </div>
+        </details>
+        <details>
+          <summary>スマートフォンでも使えますか？<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="answer">
+            <p>はい。同じプラグインが、デスクトップ版とモバイル版の Obsidian で動きます。Obsidian 1.15.1 以上が必要です。</p>
+          </div>
+        </details>
+        <details>
+          <summary>アプリストアからインストールするのですか？<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="answer">
+            <p>いいえ。Vault Nest はアプリストアのアプリではなく、Obsidian の中の「コミュニティプラグイン」から入れるプラグインです。手順は<a href="#start">はじめ方</a>をご覧ください。</p>
+          </div>
+        </details>
+        <details>
+          <summary>開発者にノートの内容が送られることはありますか？<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="answer">
+            <p>ありません。通信するのは、利用者の端末と利用者自身の Dropbox の間だけです。開発者が運営するサーバーはなく、利用データも集めません。くわしくは<a href="privacy-policy.html">プライバシーポリシー</a>をご覧ください。</p>
+          </div>
+        </details>
+        <details>
+          <summary>Dropbox アプリや Dropsync と併用できますか？<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="answer">
+            <p>別の方法でその vault を同期している端末では、設定の「この端末では同期を止める」をオンにしてください。ほかの端末では、そのまま Vault Nest で同期できます。</p>
+          </div>
+        </details>
+        <details>
+          <summary>複数の vault を同期できますか？<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="answer">
+            <p>できます。App Folder の中に vault 名のフォルダを作り、vault ごとに分けて同期します。同じ名前の vault は同じフォルダを使うので、別々に扱いたいときは vault の名前を変えてください。</p>
+          </div>
+        </details>
+        <details>
+          <summary>同期が止まったときは、どうすればいいですか？<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="answer">
+            <p>安全のために同期を止めたときは、通知に理由が表示されます。設定画面に、状況に応じた復旧用の操作があります。くわしくは <a href="https://github.com/k4zuki02h4t4/vaultnest">GitHub のリポジトリ</a>の説明をご覧ください。</p>
+          </div>
+        </details>
       </div>
     </div>
   </section>
 
-  <section class="section" id="install" aria-labelledby="install-title">
+  <!-- Final CTA -->
+  <section class="section final-cta" id="start" aria-labelledby="start-title">
     <div class="container">
-      <h2 id="install-title">導入</h2>
-      <p class="section-lead">動作環境は、Obsidian 1.15.1 以上と、Dropbox のアカウントです。いまは手動での導入だけに対応しています。</p>
+      <h2 id="start-title">はじめ方</h2>
+      <p class="section-lead">必要なものは、Obsidian 1.15.1 以上と Dropbox のアカウントです。</p>
       <ol class="steps">
-        <li>リポジトリのソースコードからビルドして、<code>main.js</code> を用意します。</li>
-        <li>vault の中に <code>.obsidian/plugins/vaultnest/</code> フォルダを作り、<code>main.js</code> と <code>manifest.json</code> を置きます。</li>
-        <li>Obsidian の「設定 &gt; コミュニティプラグイン」で Vault Nest を有効にします。</li>
+        <li>念のため、vault のバックアップを取ります。</li>
+        <li>Obsidian の「設定 &gt; コミュニティプラグイン」で「Vault Nest」を探し、インストールして有効にします。</li>
+        <li>「設定 &gt; Vault Nest」の「Dropbox 接続」で「接続する」を押し、ブラウザで Dropbox のアクセスを許可します。</li>
+        <li>Obsidian に戻れば接続は完了です。あとは自動で同期します。</li>
       </ol>
-      <p class="prose">ビルドに必要なものと手順は、リポジトリの README に書いています。</p>
       <div class="actions">
-        <a class="button button-primary" href="https://github.com/k4zuki02h4t4/vaultnest">リポジトリで手順を見る</a>
+        <a class="button button-primary" href="https://community.obsidian.md/plugins/vaultnest">
+          Obsidian のコミュニティプラグインから入れる
+          <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+        </a>
+        <a class="link-quiet" href="https://github.com/k4zuki02h4t4/vaultnest">GitHub でコードを見る</a>
       </div>
-    </div>
-  </section>
-
-  <section class="section" id="support" aria-labelledby="support-title">
-    <div class="container">
-      <h2 id="support-title">開発を応援する</h2>
-      <p class="section-lead">開発を応援したい場合は、次のサービスから寄付ができます。見返りのない純粋な寄付で、プラグインの機能に差はつきません。</p>
-      <ul class="prose">
-        <li><a href="https://github.com/sponsors/k4zuki02h4t4">GitHub Sponsors</a></li>
-        <li><a href="https://ko-fi.com/k4zuki02h4t4">Ko-fi</a></li>
-        <li><a href="https://buymeacoffee.com/k4zuki02h4t4">Buy Me a Coffee</a></li>
-      </ul>
+      <p class="cta-note">全機能無料。Obsidian や Dropbox の公式プラグインではありません。</p>
     </div>
   </section>
 </main>
@@ -413,12 +266,14 @@ td { background: var(--surface); }
   <div class="container">
     <nav aria-label="サイトの情報">
       <ul>
+        <li><a href="./" aria-current="page">トップページ</a></li>
         <li><a href="privacy-policy.html">プライバシーポリシー</a></li>
         <li><a href="https://github.com/k4zuki02h4t4/vaultnest">GitHub リポジトリ</a></li>
         <li><a href="https://github.com/k4zuki02h4t4/vaultnest/blob/main/LICENSE">MIT License</a></li>
       </ul>
     </nav>
     <p>Vault Nest は K4zuki が開発している、MIT License のオープンソースソフトウェアです。</p>
+    <p>Obsidian や Dropbox の公式プラグインではありません。</p>
   </div>
 </footer>
 </body>
