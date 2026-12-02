@@ -19,7 +19,7 @@ export const DEFAULT_SETTINGS: VaultNestSettings = {
   debugLog: false,
   autoSync: true,
   pausedOnThisDevice: false,
-  debounceSeconds: 5,
+  debounceSeconds: 2,
   maxFileSizeMb: 50,
   massDeletionCount: 20,
   massDeletionRatio: 0.1,

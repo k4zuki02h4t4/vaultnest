@@ -6,11 +6,14 @@ import {
   PluginSettingTab,
   Setting,
   TextFileView,
-  type TFile,
+  TFile,
+  WorkspaceLeaf,
 } from "obsidian";
+import { normalizePath, pathKey } from "./engine/paths";
 import { obsidianHttp } from "./app/http-adapter";
 import { IndexedDbBaseStore } from "./app/indexeddb-store";
 import { ObsidianLocalAdapter } from "./app/obsidian-local";
+import { OpenFileTracker } from "./app/open-file-tracker";
 import { SecretStorageTokenStore } from "./app/secret-token-store";
 import { DEFAULT_SETTINGS, sanitizeSettings, type VaultNestSettings } from "./app/settings";
 import { SyncService, type SyncStatus } from "./app/sync-service";
@@ -28,6 +31,28 @@ import {
 import { DropboxProvider } from "./providers/dropbox/dropbox";
 import { baseForAccountSwitch, baseNeedsAccountReset } from "./state/store";
 
+/**
+ * View types that only ever display a file and hold no editable
+ * state. The allowlist direction matters: an unknown view type is
+ * treated as editable-and-unflushable, never as a viewer
+ * (discussion round 2).
+ */
+const READONLY_VIEW_TYPES = new Set([
+  "image",
+  "pdf",
+  "audio",
+  "video",
+  // Follow-along panels: they display the active file but hold no
+  // unflushed edits (property edits commit immediately), so a pull
+  // must not wait for them. Without these, a note open with the
+  // backlinks or outline panel visible deferred forever on desktop
+  // (0.3.1, review SEN-1).
+  "backlink",
+  "outgoing-link",
+  "outline",
+  "properties",
+]);
+
 export default class VaultNestPlugin extends Plugin {
   settings: VaultNestSettings = { ...DEFAULT_SETTINGS };
   logger = new Logger(() => this.settings.debugLog);
@@ -44,6 +69,12 @@ export default class VaultNestPlugin extends Plugin {
   private authBroken = false;
   private settingTab: VaultNestSettingTab | null = null;
   private statusBarEl: HTMLElement | null = null;
+  /** Event-based "open file has unflushed edits" tracker (F-3). */
+  private openTracker = new OpenFileTracker();
+  /** Why the last flush of a path was refused, keyed by pathKey (0.3.1). */
+  private flushBlockReasons = new Map<string, string>();
+  /** Deferral notices already shown this session, "pathKey|reason". */
+  private deferralNoticeKeys = new Set<string>();
   private debounceTimer: number | null = null;
   private firstEditAt: number | null = null;
   private pendingAuth: { verifier: string; state: string } | null = null;
@@ -102,14 +133,46 @@ export default class VaultNestPlugin extends Plugin {
     void new FileVersionStore(this.app).prune();
 
     this.app.workspace.onLayoutReady(() => {
+      // Files already open at load need no tracker seeding: a
+      // restored view's content comes from the disk, and keystrokes
+      // not yet flushed do not survive the restart that loaded the
+      // plugin. Seeding by comparing buffer and disk text was tried
+      // and dropped — that comparison is what misfired on mobile in
+      // the first place (field fix F-3, review SEN-1).
       if (this.settings.autoSync) this.service?.requestSync("startup");
     });
+
+    // Open-file dirty tracking (field fix F-3): an editor-change with
+    // no flush since means unsaved edits. A vault modify is a flush —
+    // autosave, or a write that went through the vault (including
+    // sync's own writes, whose view reload echoes as editor-change
+    // before the modify event lands).
+    this.registerEvent(
+      this.app.workspace.on("editor-change", (_editor, info) => {
+        const file = (info as { file?: TFile }).file;
+        if (file) this.openTracker.noteEditorChange(file.path);
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("delete", (file) => {
+        this.openTracker.forget(file.path);
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => {
+        // The state belongs to the file, not its name: an editor
+        // with unflushed edits stays dirty under the new path
+        // (discussion round 1).
+        this.openTracker.rename(oldPath, file.path);
+      }),
+    );
 
     // Edit感知: vault modify events are already debounced once by Obsidian
     // itself (it saves ~2s after typing stops). We add the plan's window:
     // sync 5s after the last modify, at least once every 60s while typing.
     this.registerEvent(
-      this.app.vault.on("modify", () => {
+      this.app.vault.on("modify", (file) => {
+        if (file instanceof TFile) this.openTracker.noteFlushed(file.path);
         if (!this.settings.autoSync || !this.service) return;
         const now = Date.now();
         if (this.firstEditAt === null) this.firstEditAt = now;
@@ -357,7 +420,7 @@ export default class VaultNestPlugin extends Plugin {
       await baseStore.save(baseForAccountSwitch(storedBase!));
     }
     const provider = new DropboxProvider(auth, obsidianHttp, folderName);
-    const local = new ObsidianLocalAdapter(this.app);
+    const local = new ObsidianLocalAdapter(this.app, this.logger);
     local.caseInsensitiveFolders = provider.capabilities.caseInsensitivePaths;
     let svc: SyncService;
     svc = new SyncService({
@@ -416,28 +479,204 @@ export default class VaultNestPlugin extends Plugin {
       logger: this.logger,
       deviceName: `${Platform.isMobile ? "mobile" : "desktop"}-${this.instanceId.slice(0, 4)}`,
       openFiles: () => {
-        const open: { path: string; editorText?: string }[] = [];
-        this.app.workspace.iterateAllLeaves((leaf) => {
+        const open: {
+          path: string;
+          dirty: boolean;
+          flushable: boolean;
+          viewType: string;
+        }[] = [];
+        for (const leaf of this.collectLeaves()) {
           // Any view that holds a file (markdown, canvas, ...), not just
-          // the focused pane (review NL4). Text views hand over their
-          // live buffer so the service can tell an untouched buffer
-          // (safe to pull into) from unsaved edits (deferred).
+          // the focused pane (review NL4). Text views can be flushed
+          // on demand (their dirty flag is the tracker's, for the
+          // record). Known read-only viewers (image, PDF, audio,
+          // video) hold no unsaved state. Anything else — a view
+          // type sync does not know — is treated as dirty and
+          // unflushable: the allowlist direction, so an editable
+          // third-party view is never mistaken for a viewer
+          // (field fix F-3, review SEN-10, discussion round 2).
           const file = (leaf.view as { file?: TFile }).file;
-          if (!file) return;
-          const editorText =
-            leaf.view instanceof TextFileView ? leaf.view.getViewData() : undefined;
-          open.push({ path: file.path, editorText });
-        });
+          if (!file) continue;
+          if (leaf.view instanceof TextFileView) {
+            open.push({
+              path: file.path,
+              dirty: this.openTracker.isDirty(file.path),
+              flushable: true,
+              viewType: leaf.view.getViewType(),
+            });
+          } else if (READONLY_VIEW_TYPES.has(leaf.view.getViewType())) {
+            open.push({
+              path: file.path,
+              dirty: false,
+              flushable: true,
+              viewType: leaf.view.getViewType(),
+            });
+          } else {
+            open.push({
+              path: file.path,
+              dirty: true,
+              flushable: false,
+              viewType: leaf.view.getViewType(),
+            });
+          }
+        }
         return open;
+      },
+      pruneOpenFiles: () => {
+        // Drop tracker state for files no view shows anymore, so a
+        // state that got stuck cannot outlive its view (review
+        // SEN-9). The service calls this once per fresh run, never
+        // per snapshot, so the tracker's absence grace is counted
+        // in runs (review SEN-28).
+        const openPaths = new Set<string>();
+        for (const leaf of this.collectLeaves()) {
+          const file = (leaf.view as { file?: TFile }).file;
+          if (file) openPaths.add(file.path);
+        }
+        this.openTracker.pruneExcept(openPaths);
+      },
+      flushOpenFile: async (path) => {
+        // Ask every text view showing the file to save, so its edits
+        // land on disk and join the merge as local content. The
+        // view's own save is ground truth for its state — including
+        // text views that never fire editor-change (discussion
+        // round 1). A view type sync does not know (and cannot
+        // flush) blocks the write, as in the openFiles snapshot.
+        // Path keys follow the provider's case sensitivity, the
+        // same rule the planner uses (review SEN-15).
+        const keyOf = provider.capabilities.caseInsensitivePaths
+          ? pathKey
+          : normalizePath;
+        const target = keyOf(path);
+        // Every refusal records its reason, so a deferral can be
+        // explained to the user instead of only counted (0.3.1:
+        // a desktop-only deferral could not be diagnosed from the
+        // count alone).
+        const refuse = (reason: string): boolean => {
+          this.flushBlockReasons.set(pathKey(path), reason);
+          return false;
+        };
+        let blockedViewType: string | null = null;
+        let sawTextView = false;
+        const saves: Promise<void>[] = [];
+        for (const leaf of this.collectLeaves()) {
+          const file = (leaf.view as { file?: TFile }).file;
+          if (!file || keyOf(file.path) !== target) continue;
+          if (leaf.view instanceof TextFileView) {
+            sawTextView = true;
+            // A save() that throws synchronously must behave like a
+            // rejected one (counted below), not escape and strand
+            // the saves already started (review round 4).
+            try {
+              saves.push(leaf.view.save());
+            } catch (err) {
+              saves.push(Promise.reject(err));
+            }
+          } else if (!READONLY_VIEW_TYPES.has(leaf.view.getViewType())) {
+            blockedViewType = leaf.view.getViewType();
+          }
+        }
+        if (blockedViewType !== null) return refuse(`view:${blockedViewType}`);
+        // Wait for every save even when one fails, and treat any
+        // failure as "not flushed" (review SEN-16).
+        const results = await Promise.allSettled(saves);
+        if (results.some((r) => r.status === "rejected")) return refuse("save-failed");
+        // An editor outside the leaf tree (a hover popover, a
+        // canvas-embedded editor) can hold this path dirty with no
+        // leaf to flush it through: defer rather than overwrite
+        // (discussion round 2). Tracker pruning has a one-snapshot
+        // grace, so a state recorded before this run survives long
+        // enough for this guard to see it (review SEN-23).
+        if (!sawTextView && this.openTracker.isDirty(path)) {
+          return refuse("leafless-editor");
+        }
+        this.flushBlockReasons.delete(pathKey(path));
+        // A later recurrence of the same deferral should explain
+        // itself again, not stay silent behind this session's
+        // dedupe (review SEN-3).
+        for (const key of [...this.deferralNoticeKeys]) {
+          if (key.startsWith(`${pathKey(path)}|`)) {
+            this.deferralNoticeKeys.delete(key);
+          }
+        }
+        return true;
+      },
+      flushBlockReason: (path) => this.flushBlockReasons.get(pathKey(path)),
+      noteDeferral: (path, reason) => {
+        // The status bar counts deferrals; this says why, once per
+        // file and reason per session, so a stuck file explains
+        // itself instead of silently waiting (0.3.1). The log line
+        // is inside the same dedupe, or a stuck file would add an
+        // entry every 30 seconds (review SEN-2).
+        const dedupeKey = `${pathKey(path)}|${reason}`;
+        if (this.deferralNoticeKeys.has(dedupeKey)) return;
+        this.deferralNoticeKeys.add(dedupeKey);
+        this.logger.info(`deferred: ${path} (${reason})`);
+        const name = path.split("/").pop() ?? path;
+        const key =
+          reason === "leafless-editor"
+            ? "notice.deferredEditor"
+            : reason === "save-failed"
+              ? "notice.deferredSaveFailed"
+              : "notice.deferredView";
+        new Notice(t(this.locale, key).replace("{name}", name), 10_000);
       },
     });
     this.service = svc;
     this.setStatus("idle");
   }
 
+  /**
+   * Every leaf that can show a file, including popout windows.
+   * iterateAllLeaves does not visit the floating split on every
+   * Obsidian version, and a note open in its own window is still an
+   * open file sync must flush (0.3.1: a desktop-only deferral
+   * pointed here). Duplicates are dropped by identity.
+   */
+  private collectLeaves(): WorkspaceLeaf[] {
+    const seen = new Set<WorkspaceLeaf>();
+    const out: WorkspaceLeaf[] = [];
+    const add = (leaf: WorkspaceLeaf): void => {
+      if (!seen.has(leaf)) {
+        seen.add(leaf);
+        out.push(leaf);
+      }
+    };
+    this.app.workspace.iterateAllLeaves(add);
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== "object") return;
+      if (node instanceof WorkspaceLeaf) {
+        add(node);
+        return;
+      }
+      const children = (node as { children?: unknown[] }).children;
+      if (Array.isArray(children)) {
+        for (const child of children) walk(child);
+      }
+    };
+    walk((this.app.workspace as { floatingSplit?: unknown }).floatingSplit);
+    return out;
+  }
+
   private setStatus(status: SyncStatus, detail?: string): void {
     if (this.statusBarEl) {
-      this.statusBarEl.setText(`Vault nest: ${status}${detail ? ` (${detail})` : ""}`);
+      let text = `Vault nest: ${status}${detail ? ` (${detail})` : ""}`;
+      // "idle" alone cannot tell "never ran", "ran, nothing to do"
+      // and "ran, but deferred" apart (discussion round 1). Show
+      // when the last run finished and how much it deferred.
+      if (status === "idle") {
+        const parts: string[] = [];
+        const lastSyncAt = this.service?.lastSyncAt ?? null;
+        if (lastSyncAt) {
+          const hh = String(lastSyncAt.getHours()).padStart(2, "0");
+          const mm = String(lastSyncAt.getMinutes()).padStart(2, "0");
+          parts.push(`last ${hh}:${mm}`);
+        }
+        const deferred = this.service?.lastDeferred.length ?? 0;
+        if (deferred > 0) parts.push(`deferred ${deferred}`);
+        if (parts.length > 0) text += ` · ${parts.join(" · ")}`;
+      }
+      this.statusBarEl.setText(text);
     }
     // Flip the settings button only on auth-state transitions, not on
     // every failed attempt, so an open tab is not rebuilt repeatedly.

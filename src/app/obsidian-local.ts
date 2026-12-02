@@ -46,7 +46,10 @@ export class ObsidianLocalAdapter implements LocalAdapter {
    *  the stricter behavior (review round 11). */
   caseInsensitiveFolders = false;
 
-  constructor(private readonly app: App) {}
+  constructor(
+    private readonly app: App,
+    private readonly logger?: { warn: (message: string) => void },
+  ) {}
 
   private get adapter() {
     return this.app.vault.adapter;
@@ -103,16 +106,58 @@ export class ObsidianLocalAdapter implements LocalAdapter {
   }
 
   async write(path: string, bytes: Uint8Array): Promise<void> {
-    // Write to the real on-disk name when one is known: writing the NFC
-    // form next to an NFD original would duplicate the file (review NH1).
     const normalized = normalizePath(path);
     const p = this.resolve(path);
-    await ensureParentDir(this.adapter, p);
     const data = bytes.buffer.slice(
       bytes.byteOffset,
       bytes.byteOffset + bytes.byteLength,
     ) as ArrayBuffer;
-    await this.adapter.writeBinary(p, data);
+    // Prefer the Vault API: a write that goes through the vault makes
+    // Obsidian itself refresh open views, the metadata cache and the
+    // file index. A raw adapter write looks like an external change,
+    // which mobile Obsidian does not reliably propagate to an open
+    // view, so pulled changes never appeared on screen (field fix
+    // F-3). The vault resolves the file's real on-disk name itself,
+    // so the NFD concern behind the raw path (review NH1) does not
+    // apply to files the vault already knows. The executor never
+    // calls this for a file with unflushed editor edits, so a vault
+    // write cannot clobber typing in progress.
+    let wrote = false;
+    const tfile = this.app.vault.getFileByPath(normalized);
+    if (tfile) {
+      await this.app.vault.modifyBinary(tfile, data);
+      wrote = true;
+    } else if (!(await this.adapter.exists(p))) {
+      // A brand-new file: create it through the vault so it is
+      // indexed (and visible) immediately. Parent folders go through
+      // the adapter first, under their on-disk names, as before. The
+      // path handed to the vault is the resolved one, not the raw
+      // triplet path: its existing-folder prefix already carries the
+      // on-disk spelling (an NFD folder, or a folder whose casing
+      // differs from the remote's — rounds 8-9), and the vault
+      // resolves that prefix through its index to the real folder.
+      await ensureParentDir(this.adapter, p);
+      try {
+        await this.app.vault.createBinary(p, data);
+        wrote = true;
+      } catch (err) {
+        // The raw write below still delivers the file, but a vault
+        // that keeps refusing creations is worth a log line: its
+        // files would stay invisible to open views (review SEN-8).
+        this.logger?.warn(
+          `vault createBinary failed for ${p} (${err instanceof Error ? err.message : String(err)}); writing through the adapter`,
+        );
+        wrote = false; // fall through to the raw write below
+      }
+    }
+    if (!wrote) {
+      // Files the vault index does not know (its parent folder has
+      // not been indexed yet, ignored files) keep the raw adapter
+      // write, to the real on-disk name: writing the NFC form next
+      // to an NFD original would duplicate the file (review NH1).
+      await ensureParentDir(this.adapter, p);
+      await this.adapter.writeBinary(p, data);
+    }
     this.diskPaths.set(normalized, p);
     // Record the folders this write used or created, so later writes in
     // the same run resolve through them too (review round 10).

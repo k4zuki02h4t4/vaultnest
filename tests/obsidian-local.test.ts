@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fromUtf8, utf8 } from "../src/engine/hash";
 import { ObsidianLocalAdapter } from "../src/app/obsidian-local";
 import { emptyBase } from "../src/state/store";
-import { FakeDataAdapter, fakeApp } from "./fake-adapter";
+import { FakeDataAdapter, fakeApp, type FakeVaultCalls } from "./fake-adapter";
 
 const NFC = "データ.md".normalize("NFC");
 const NFD = "データ.md".normalize("NFD");
@@ -21,6 +21,51 @@ describe("ObsidianLocalAdapter against a byte-exact fake file system", () => {
     // No second (NFC) file was created; the NFD original was updated.
     expect([...adapter.files.keys()]).toEqual([NFD]);
     expect(adapter.files.get(NFD)?.bytes).toEqual(utf8("new\n"));
+  });
+
+  it("F-3: a write to a vault-known file goes through modifyBinary", async () => {
+    const adapter = new FakeDataAdapter();
+    adapter.put("a.md", "old\n");
+    const calls: FakeVaultCalls = { modified: [], created: [] };
+    const local = new ObsidianLocalAdapter(fakeApp(adapter, { calls }));
+    await local.scan(emptyBase(), 1024 * 1024);
+
+    await local.write("a.md", utf8("new\n"));
+    expect(calls.modified).toEqual(["a.md"]);
+    expect(calls.created).toEqual([]);
+    expect(adapter.files.get("a.md")?.bytes).toEqual(utf8("new\n"));
+  });
+
+  it("F-3: a brand-new file is created through createBinary", async () => {
+    const adapter = new FakeDataAdapter();
+    const calls: FakeVaultCalls = { modified: [], created: [] };
+    const local = new ObsidianLocalAdapter(fakeApp(adapter, { calls }));
+
+    await local.write("sub/new.md", utf8("new\n"));
+    expect(calls.created).toEqual(["sub/new.md"]);
+    expect(adapter.files.get("sub/new.md")?.bytes).toEqual(utf8("new\n"));
+  });
+
+  it("F-3: a modifyBinary failure propagates instead of being swallowed", async () => {
+    const adapter = new FakeDataAdapter();
+    adapter.put("a.md", "old");
+    const local = new ObsidianLocalAdapter(
+      fakeApp(adapter, { failModifyBinary: true }),
+    );
+    await expect(local.write("a.md", utf8("new"))).rejects.toThrow("modify failed");
+    expect(fromUtf8(adapter.files.get("a.md")!.bytes)).toBe("old");
+  });
+
+  it("F-3: when createBinary fails, the write falls back to the adapter", async () => {
+    const adapter = new FakeDataAdapter();
+    const calls: FakeVaultCalls = { modified: [], created: [] };
+    const local = new ObsidianLocalAdapter(
+      fakeApp(adapter, { calls, failCreateBinary: true }),
+    );
+
+    await local.write("sub/new.md", utf8("new\n"));
+    expect(calls.created).toEqual([]);
+    expect(adapter.files.get("sub/new.md")?.bytes).toEqual(utf8("new\n"));
   });
 
   it("NM1: NFC and NFD twins collide and neither participates", async () => {

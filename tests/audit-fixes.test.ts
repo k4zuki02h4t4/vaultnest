@@ -110,7 +110,7 @@ describe("A-3: sanitizeSettings", () => {
     expect(sanitizeSettings({ massDeletionRatio: Number.NaN }).massDeletionRatio).toBe(0.1);
     expect(sanitizeSettings({ maxFileSizeMb: 1e999 }).maxFileSizeMb).toBe(50);
     expect(sanitizeSettings({ maxFileSizeMb: 0 }).maxFileSizeMb).toBe(50);
-    expect(sanitizeSettings({ debounceSeconds: -1 }).debounceSeconds).toBe(5);
+    expect(sanitizeSettings({ debounceSeconds: -1 }).debounceSeconds).toBe(2);
     expect(sanitizeSettings({ autoSync: "yes" }).autoSync).toBe(true);
   });
 
@@ -644,6 +644,7 @@ describe("A-4: SyncService stamps the account id into the base", () => {
       logger,
       deviceName: "test-0000",
       openFiles: () => [],
+      flushOpenFile: async () => true,
     });
     service.requestSync("test");
     for (let i = 0; i < 200 && statuses[statuses.length - 1] !== "idle"; i++) {
@@ -732,6 +733,7 @@ function buildServiceFor(
     logger,
     deviceName: "test-0000",
     openFiles: () => [],
+    flushOpenFile: async () => true,
   });
   return { service, statuses, halts };
 }
@@ -849,5 +851,34 @@ describe("service level: sync after an account switch (A-4 / N2)", () => {
     expect(halts).toEqual(["halt-vault-mismatch"]);
     // Nothing crossed over in either direction.
     expect(adapter.files.has("other.md")).toBe(false);
+  });
+});
+
+describe("SEN-24: a refused flush blocks the op without a replan", () => {
+  it("a download whose open view cannot be flushed lands in blocked", async () => {
+    const provider = new MemoryProvider();
+    const local = new MemoryLocalAdapter();
+    const base = emptyBase();
+    const rev = provider.seed("note.md", utf8("v1"));
+    base.entries["note.md"] = { hash: await sha256Hex(utf8("v1")), rev, size: 2 };
+    await local.write("note.md", utf8("v1"));
+    provider.seed("note.md", utf8("v2"));
+    const t = await triplet("note.md", "v1", "v1", "v2", rev);
+    const { ops } = planWithGuards([t], "normal", { localTotal: 1, remoteTotal: 1 });
+    expect(ops).toEqual([expect.objectContaining({ type: "download", path: "note.md" })]);
+    const saves: { path: string; side: string; text: string }[] = [];
+    const deps = {
+      ...execDeps(provider, local, base, saves),
+      prepareOpenFile: async () => false,
+    };
+    const report = await executePlan(ops, [t], deps);
+    expect(report.applied).toEqual([]);
+    expect(report.failed).toEqual([]);
+    expect(report.blocked).toEqual([
+      expect.objectContaining({ type: "download", path: "note.md" }),
+    ]);
+    expect(report.needsReplan).toBe(false);
+    // The local file was not overwritten.
+    expect(await local.read("note.md").then((b) => b && fromUtf8(b))).toBe("v1");
   });
 });

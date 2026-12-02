@@ -85,12 +85,68 @@ export class FakeDataAdapter {
   }
 }
 
-export function fakeApp(adapter: FakeDataAdapter): App {
+export interface FakeVaultCalls {
+  modified: string[];
+  created: string[];
+}
+
+/**
+ * A fake App whose vault models Obsidian's index: it knows the files
+ * the adapter holds under their normalized (NFC) names, resolves a
+ * TFile to its real on-disk location, and resolves a new file's
+ * parent folders through the index (an NFD folder on disk is found
+ * by its NFC vault path). Vault writes land in the same adapter, so
+ * tests observe one file system.
+ */
+export function fakeApp(
+  adapter: FakeDataAdapter,
+  opts?: { calls?: FakeVaultCalls; failCreateBinary?: boolean; failModifyBinary?: boolean },
+): App {
+  const diskKeyFor = (vaultPath: string): string | null => {
+    for (const key of adapter.files.keys()) {
+      if (key.normalize("NFC") === vaultPath) return key;
+    }
+    return null;
+  };
+  const resolveNewPath = (vaultPath: string): string => {
+    // Longest existing folder prefix, matched by normalized name —
+    // the same resolution the real vault index performs.
+    const parts = vaultPath.split("/");
+    const known = new Set<string>([...adapter.folders]);
+    for (const key of adapter.files.keys()) {
+      const segs = key.split("/");
+      for (let i = 1; i < segs.length; i++) known.add(segs.slice(0, i).join("/"));
+    }
+    for (let i = parts.length - 1; i >= 1; i--) {
+      const prefix = parts.slice(0, i).join("/");
+      for (const folder of known) {
+        if (folder.normalize("NFC") === prefix) {
+          return [folder, ...parts.slice(i)].join("/");
+        }
+      }
+    }
+    return vaultPath;
+  };
   return {
     vault: {
       adapter,
       configDir: ".obsidian",
-      getFileByPath: () => null,
+      getFileByPath: (path: string) => {
+        const key = diskKeyFor(path);
+        return key ? { path: key } : null;
+      },
+      modifyBinary: async (file: { path: string }, data: ArrayBuffer) => {
+        if (opts?.failModifyBinary) throw new Error("modify failed");
+        opts?.calls?.modified.push(file.path);
+        await adapter.writeBinary(file.path, data);
+      },
+      createBinary: async (path: string, data: ArrayBuffer) => {
+        if (opts?.failCreateBinary) throw new Error("vault cannot create");
+        opts?.calls?.created.push(path);
+        const diskPath = resolveNewPath(path);
+        await adapter.writeBinary(diskPath, data);
+        return { path: diskPath };
+      },
     },
     fileManager: { trashFile: async () => {} },
   } as unknown as App;

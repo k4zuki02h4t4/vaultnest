@@ -11,7 +11,7 @@ Vault Nest は、Obsidian の vault を Dropbox と同期するコミュニテ�
 
 *Vault Nest syncs your Obsidian vault with Dropbox, with three-way merge and safety guards.*
 
-> **開発中のソフトウェアです（バージョン 0.2.0）**
+> **開発中のソフトウェアです（バージョン 0.3.1）**
 > まだコミュニティプラグインの一覧には掲載されていません。試す場合は、必ず vault のバックアップを取ってから使ってください。
 
 ## 特徴

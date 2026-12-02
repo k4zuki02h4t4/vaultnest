@@ -36,6 +36,11 @@ function buildService(
   settings?: Partial<VaultNestSettings>,
   confirm?: (service: SyncService) => Promise<boolean>,
   openFiles: () => OpenFileState[] = () => [],
+  flushOpenFile: (path: string) => Promise<boolean> = async () => true,
+  extraDeps?: {
+    noteDeferral?: (path: string, reason: string) => void;
+    flushBlockReason?: (path: string) => string | undefined;
+  },
 ): {
   service: SyncService;
   statuses: SyncStatus[];
@@ -73,6 +78,9 @@ function buildService(
     logger: new Logger(() => false),
     deviceName: "test-0000",
     openFiles,
+    flushOpenFile,
+    noteDeferral: extraDeps?.noteDeferral,
+    flushBlockReason: extraDeps?.flushBlockReason,
   });
   serviceRef = service;
   return { service, statuses, halts, foundFolders, layoutMigrated };
@@ -547,13 +555,20 @@ it("M3: reset and trust are refused while a layout halt stands", async () => {
     await expect(h.baseStore.load()).resolves.toBeNull();
   });
 
-  // The open-file deferral (PLAN.md 8.3): a pull may write into an
-  // open file whose buffer still matches the disk; only unsaved edits
-  // (or a buffer nobody can inspect) defer the write. On mobile the
-  // note being read is always open, so deferring every open file made
-  // pulls never arrive (field report, 2026-12-02).
+  // Open files (PLAN.md 8.3): a pull writes into an open file after
+  // the view saves — its edits join the merge as local content.
+  // Only a view that can neither be inspected nor flushed (a
+  // canvas) defers the write. On mobile the note being read is
+  // always open, so deferring dirty files made pulls never arrive
+  // (field report, 2026-12-02; field fix F-3, discussion round 1).
+  // The tests drive the leaf snapshot and the flush directly.
   async function openFileHarness(
     openFiles: () => OpenFileState[],
+    flushOpenFile?: (path: string) => Promise<boolean>,
+    extraDeps?: {
+      noteDeferral?: (path: string, reason: string) => void;
+      flushBlockReason?: (path: string) => string | undefined;
+    },
   ): Promise<SharedParts & ReturnType<typeof buildService>> {
     const parts: SharedParts = {
       adapter: new FakeDataAdapter(),
@@ -570,12 +585,14 @@ it("M3: reset and trust are refused while a layout halt stands", async () => {
       entries: { "a.md": { hash: await sha256Hex(utf8("v1\n")), size: 3, rev: rev1 } },
     });
     parts.provider.seed("a.md", utf8("v2 remote\n"));
-    const built = buildService(parts, undefined, undefined, openFiles);
+    const built = buildService(parts, undefined, undefined, openFiles, flushOpenFile, extraDeps);
     return { ...parts, ...built };
   }
 
-  it("open-file: a pull writes into an open file whose buffer matches the disk", async () => {
-    const h = await openFileHarness(() => [{ path: "a.md", editorText: "v1\n" }]);
+  it("open-file: a pull writes into an open file whose edits are all flushed", async () => {
+    const h = await openFileHarness(() => [
+      { path: "a.md", dirty: false, flushable: true },
+    ]);
     h.service.requestSync("test");
     await untilSettled(h);
     const f = h.adapter.files.get("a.md");
@@ -583,45 +600,58 @@ it("M3: reset and trust are refused while a layout halt stands", async () => {
     expect(h.service.lastDeferred).toEqual([]);
   });
 
-  it("open-file: a pull is deferred while the open buffer has unsaved edits", async () => {
-    const h = await openFileHarness(() => [{ path: "a.md", editorText: "v1\ntyped" }]);
+  it("open-file: a pull saves a dirty open view first, then writes", async () => {
+    // The view holds unflushed edits; sync asks it to save (the
+    // flush flips the snapshot clean, as a real save's modify event
+    // would) and the pull then proceeds (discussion round 1).
+    const world = { dirty: true, flushes: 0 };
+    const h = await openFileHarness(
+      () => [{ path: "a.md", dirty: world.dirty, flushable: true }],
+      async () => {
+        world.flushes++;
+        world.dirty = false;
+        return true;
+      },
+    );
+    h.service.requestSync("test");
+    await untilSettled(h);
+    const f = h.adapter.files.get("a.md");
+    expect(f && fromUtf8(f.bytes)).toBe("v2 remote\n");
+    expect(world.flushes).toBeGreaterThan(0);
+    expect(h.service.lastDeferred).toEqual([]);
+  });
+
+  it("open-file: a pull is deferred when the open view cannot be flushed", async () => {
+    let flushes = 0;
+    const h = await openFileHarness(
+      () => [{ path: "a.md", dirty: true, flushable: false }],
+      async () => {
+        flushes++;
+        return true;
+      },
+    );
     h.service.requestSync("test");
     await untilSettled(h);
     const f = h.adapter.files.get("a.md");
     expect(f && fromUtf8(f.bytes)).toBe("v1\n");
     expect(h.service.lastDeferred).toEqual(["a.md"]);
+    // Deferred at plan time: the executor never runs, so no flush
+    // is even attempted.
+    expect(flushes).toBe(0);
   });
 
-  it("open-file: a pull is deferred when the open view exposes no buffer", async () => {
-    const h = await openFileHarness(() => [{ path: "a.md" }]);
-    h.service.requestSync("test");
-    await untilSettled(h);
-    const f = h.adapter.files.get("a.md");
-    expect(f && fromUtf8(f.bytes)).toBe("v1\n");
-    expect(h.service.lastDeferred).toEqual(["a.md"]);
-  });
-
-  it("open-file: two leaves showing the same file must agree for a pull to write", async () => {
-    const h = await openFileHarness(() => [
-      { path: "a.md", editorText: "v1\n" },
-      { path: "a.md", editorText: "v1\ndirty" },
-    ]);
-    h.service.requestSync("test");
-    await untilSettled(h);
-    const f = h.adapter.files.get("a.md");
-    expect(f && fromUtf8(f.bytes)).toBe("v1\n");
-    expect(h.service.lastDeferred).toEqual(["a.md"]);
-  });
-
-  it("open-file: leaf order does not matter — a dirty or unreadable leaf anywhere defers", async () => {
-    for (const openFiles of [
-      () => [
-        { path: "a.md", editorText: "v1\ndirty" },
-        { path: "a.md", editorText: "v1\n" },
+  it("open-file: one unflushable leaf of two showing the same file defers a pull", async () => {
+    for (const leaves of [
+      [
+        { path: "a.md", dirty: true, flushable: false },
+        { path: "a.md", dirty: false, flushable: true },
       ],
-      () => [{ path: "a.md", editorText: "v1\n" }, { path: "a.md" }],
+      [
+        { path: "a.md", dirty: false, flushable: true },
+        { path: "a.md", dirty: true, flushable: false },
+      ],
     ]) {
-      const h = await openFileHarness(openFiles);
+      const h = await openFileHarness(() => leaves);
       h.service.requestSync("test");
       await untilSettled(h);
       const f = h.adapter.files.get("a.md");
@@ -630,69 +660,205 @@ it("M3: reset and trust are refused while a layout halt stands", async () => {
     }
   });
 
-  it("open-file: a CRLF file whose buffer is LF-normalized still counts as untouched", async () => {
-    const parts: SharedParts = {
-      adapter: new FakeDataAdapter(),
-      provider: new MemoryProvider(),
-      baseStore: new MemoryBaseStore(),
-    };
-    const rev1 = parts.provider.seed("a.md", utf8("v1\r\n"));
-    parts.provider.seed(".vaultnest.json", utf8(markerJson("vault-A")));
-    parts.adapter.put("a.md", "v1\r\n");
-    await parts.baseStore.save({
-      formatVersion: 1,
-      vaultId: "vault-A",
-      cursor: null,
-      entries: {
-        "a.md": { hash: await sha256Hex(utf8("v1\r\n")), size: 5, rev: rev1 },
-      },
-    });
-    parts.provider.seed("a.md", utf8("v2 remote\n"));
-    const built = buildService(parts, undefined, undefined, () => [
-      { path: "a.md", editorText: "v1\n" },
-    ]);
-    built.service.requestSync("test");
-    await untilSettled(built);
-    const f = parts.adapter.files.get("a.md");
-    expect(f && fromUtf8(f.bytes)).toBe("v2 remote\n");
-    expect(built.service.lastDeferred).toEqual([]);
-  });
-
-  it("open-file: typing that starts after the plan still stops the write (executor re-check)", async () => {
+  it("open-file: typing that starts after the plan stops the write when the flush fails (executor re-check)", async () => {
     let calls = 0;
-    const h = await openFileHarness(() => {
-      calls++;
-      // Clean when the plan is made; dirty by the time the executor
-      // re-checks immediately before writing (review M-1).
-      return [{ path: "a.md", editorText: calls <= 1 ? "v1\n" : "v1\ntyped" }];
-    });
+    const h = await openFileHarness(
+      () => {
+        calls++;
+        // Clean when the plan is made; dirty by the time the
+        // executor prepares the write, and the flush cannot settle
+        // it (review M-1).
+        return [{ path: "a.md", dirty: calls > 1, flushable: true }];
+      },
+      async () => false,
+    );
     h.service.requestSync("test");
     await untilSettled(h);
     const f = h.adapter.files.get("a.md");
     expect(f && fromUtf8(f.bytes)).toBe("v1\n");
     const remote = h.provider.peek("a.md");
     expect(remote && fromUtf8(remote.bytes)).toBe("v2 remote\n");
+    // A refused flush is reported as deferred, not silently dropped
+    // (review SEN-24, SEN-30).
+    expect(h.service.lastDeferred).toEqual(["a.md"]);
   });
 
-  it("open-file: typing that starts mid-download stops the write at the second check", async () => {
-    let calls = 0;
-    const h = await openFileHarness(() => {
-      calls++;
-      // Clean for the plan and the executor's pre-download check;
-      // dirty only when the pre-write check reads the buffer
-      // (review round 2, L-6).
-      return [{ path: "a.md", editorText: calls <= 2 ? "v1\n" : "v1\ntyped" }];
-    });
+  it("open-file: a deferral is explained through noteDeferral (0.3.1)", async () => {
+    // Plan level: the file sits in an unflushable view.
+    const notes: [string, string][] = [];
+    const h = await openFileHarness(
+      () => [{ path: "a.md", dirty: true, flushable: false, viewType: "canvas" }],
+      undefined,
+      { noteDeferral: (p, r) => notes.push([p, r]) },
+    );
+    h.service.requestSync("test");
+    await untilSettled(h);
+    expect(h.service.lastDeferred).toEqual(["a.md"]);
+    expect(notes).toEqual([["a.md", "view:canvas"]]);
+
+    // Executor level: the flush was refused, with a recorded reason.
+    const notes2: [string, string][] = [];
+    const h2 = await openFileHarness(
+      () => [{ path: "a.md", dirty: true, flushable: true }],
+      async () => false,
+      {
+        noteDeferral: (p, r) => notes2.push([p, r]),
+        flushBlockReason: () => "leafless-editor",
+      },
+    );
+    h2.service.requestSync("test");
+    await untilSettled(h2);
+    expect(notes2).toEqual([["a.md", "leafless-editor"]]);
+  });
+
+  it("open-file: typing that resumes mid-download stops the write at the second check", async () => {
+    // The first flush (before the transfer) settles; by the
+    // pre-write check the user is typing again and the flush
+    // cannot settle, so the write stops (review round 2, L-6).
+    let flushes = 0;
+    const h = await openFileHarness(
+      () => [{ path: "a.md", dirty: true, flushable: true }],
+      async () => {
+        flushes++;
+        return flushes === 1;
+      },
+    );
     h.service.requestSync("test");
     await untilSettled(h);
     const f = h.adapter.files.get("a.md");
     expect(f && fromUtf8(f.bytes)).toBe("v1\n");
+    // Two flushes in the first round (before the transfer, before
+    // the write); replan rounds retry and flush again.
+    expect(flushes).toBeGreaterThanOrEqual(2);
+  });
+
+  it("open-file: a flush that writes real edits turns a download into a merge (SEN-12/SEN-13)", async () => {
+    // The view never fired editor-change, so the snapshot calls it
+    // clean — but it holds typed text, and its save() writes that
+    // text to disk. The flush runs before the disk comparison, so
+    // the planned download stops, replans as a merge, and the typed
+    // line survives alongside the remote edit.
+    const parts: SharedParts = {
+      adapter: new FakeDataAdapter(),
+      provider: new MemoryProvider(),
+      baseStore: new MemoryBaseStore(),
+    };
+    const rev1 = parts.provider.seed("a.md", utf8("l1\nl2\nl3\n"));
+    parts.provider.seed(".vaultnest.json", utf8(markerJson("vault-A")));
+    parts.adapter.put("a.md", "l1\nl2\nl3\n");
+    await parts.baseStore.save({
+      formatVersion: 1,
+      vaultId: "vault-A",
+      cursor: null,
+      entries: {
+        "a.md": {
+          hash: await sha256Hex(utf8("l1\nl2\nl3\n")),
+          size: 9,
+          rev: rev1,
+          cachedBody: utf8("l1\nl2\nl3\n"),
+        },
+      },
+    });
+    parts.provider.seed("a.md", utf8("L1\nl2\nl3\n"));
+    const built = buildService(
+      parts,
+      undefined,
+      undefined,
+      () => [{ path: "a.md", dirty: false, flushable: true }],
+      async () => {
+        // The view's save: typed text lands on disk.
+        parts.adapter.put("a.md", "l1\nl2\nl3\ntyped\n");
+        return true;
+      },
+    );
+    built.service.requestSync("test");
+    await untilSettled(built);
+    const f = parts.adapter.files.get("a.md");
+    expect(f && fromUtf8(f.bytes)).toBe("L1\nl2\nl3\ntyped\n");
+  });
+
+  it("open-file: a flush that writes real edits re-plans a merge around them (SEN-12)", async () => {
+    const parts: SharedParts = {
+      adapter: new FakeDataAdapter(),
+      provider: new MemoryProvider(),
+      baseStore: new MemoryBaseStore(),
+    };
+    const rev1 = parts.provider.seed("a.md", utf8("a\nb\nc\nd\n"));
+    parts.provider.seed(".vaultnest.json", utf8(markerJson("vault-A")));
+    parts.adapter.put("a.md", "A\nb\nc\nd\n");
+    await parts.baseStore.save({
+      formatVersion: 1,
+      vaultId: "vault-A",
+      cursor: null,
+      entries: {
+        "a.md": {
+          hash: await sha256Hex(utf8("a\nb\nc\nd\n")),
+          size: 8,
+          rev: rev1,
+          cachedBody: utf8("a\nb\nc\nd\n"),
+        },
+      },
+    });
+    parts.provider.seed("a.md", utf8("a\nb\nC\nd\n"));
+    const built = buildService(
+      parts,
+      undefined,
+      undefined,
+      () => [{ path: "a.md", dirty: true, flushable: true }],
+      async () => {
+        // The view's save appends the line the user typed.
+        parts.adapter.put("a.md", "A\nb\nc\nd\ntyped\n");
+        return true;
+      },
+    );
+    built.service.requestSync("test");
+    await untilSettled(built);
+    const f = parts.adapter.files.get("a.md");
+    expect(f && fromUtf8(f.bytes)).toBe("A\nb\nC\nd\ntyped\n");
+  });
+
+  it("open-file: a flush that writes real edits keeps a file from remote deletion (SEN-12)", async () => {
+    const parts: SharedParts = {
+      adapter: new FakeDataAdapter(),
+      provider: new MemoryProvider(),
+      baseStore: new MemoryBaseStore(),
+    };
+    const revB = parts.provider.seed("b.md", utf8("b\n"));
+    parts.provider.seed(".vaultnest.json", utf8(markerJson("vault-A")));
+    parts.adapter.put("a.md", "v1\n");
+    parts.adapter.put("b.md", "b\n");
+    await parts.baseStore.save({
+      formatVersion: 1,
+      vaultId: "vault-A",
+      cursor: null,
+      entries: {
+        "a.md": { hash: await sha256Hex(utf8("v1\n")), size: 3, rev: "r1" },
+        "b.md": { hash: await sha256Hex(utf8("b\n")), size: 2, rev: revB },
+      },
+    });
+    const built = buildService(
+      parts,
+      undefined,
+      undefined,
+      () => [{ path: "a.md", dirty: true, flushable: true }],
+      async () => {
+        parts.adapter.put("a.md", "v1\ntyped\n");
+        return true;
+      },
+    );
+    built.service.requestSync("test");
+    await untilSettled(built);
+    const f = parts.adapter.files.get("a.md");
+    expect(f && fromUtf8(f.bytes)).toBe("v1\ntyped\n");
   });
 
   /** A merge fixture whose two sides edit different lines, so the
    *  merge itself succeeds (round 3: overlapping edits divert to
    *  resolveConflict and never reach the merge's buffer check). */
-  async function mergeHarness(openFiles: () => OpenFileState[]) {
+  async function mergeHarness(
+    openFiles: () => OpenFileState[],
+    flushOpenFile?: (path: string) => Promise<boolean>,
+  ) {
     const parts: SharedParts = {
       adapter: new FakeDataAdapter(),
       provider: new MemoryProvider(),
@@ -715,16 +881,33 @@ it("M3: reset and trust are refused while a layout halt stands", async () => {
       },
     });
     parts.provider.seed("a.md", utf8("a\nb\nC\n"));
-    const built = buildService(parts, undefined, undefined, openFiles);
+    const built = buildService(parts, undefined, undefined, openFiles, flushOpenFile);
     return { parts, built };
   }
 
-  it("open-file: typing that starts after the plan stops a merge at the executor", async () => {
-    let calls = 0;
-    const { parts, built } = await mergeHarness(() => {
-      calls++;
-      return [{ path: "a.md", editorText: calls <= 1 ? "A\nb\nc\n" : "A\nb\nc\ntyped" }];
-    });
+  it("open-file: a merge runs after the open view is flushed", async () => {
+    // Both sides moved since the base and the file is open with
+    // unflushed edits: the view saves first, then the merge runs
+    // against what landed on disk (discussion round 1).
+    const world = { dirty: true };
+    const { parts, built } = await mergeHarness(
+      () => [{ path: "a.md", dirty: world.dirty, flushable: true }],
+      async () => {
+        world.dirty = false;
+        return true;
+      },
+    );
+    built.service.requestSync("test");
+    await untilSettled(built);
+    const f = parts.adapter.files.get("a.md");
+    expect(f && fromUtf8(f.bytes)).toBe("A\nb\nC\n");
+    expect(built.service.lastDeferred).toEqual([]);
+  });
+
+  it("open-file: a merge is deferred while the open view cannot be flushed", async () => {
+    const { parts, built } = await mergeHarness(() => [
+      { path: "a.md", dirty: true, flushable: false },
+    ]);
     built.service.requestSync("test");
     await untilSettled(built);
     const f = parts.adapter.files.get("a.md");
@@ -732,9 +915,24 @@ it("M3: reset and trust are refused while a layout halt stands", async () => {
     expect(built.service.lastDeferred).toEqual(["a.md"]);
   });
 
-  it("open-file: the same merge writes the merged text while the buffer stays clean", async () => {
+  it("open-file: typing that starts after the plan stops a merge when the flush fails", async () => {
+    let calls = 0;
+    const { parts, built } = await mergeHarness(
+      () => {
+        calls++;
+        return [{ path: "a.md", dirty: calls > 1, flushable: true }];
+      },
+      async () => false,
+    );
+    built.service.requestSync("test");
+    await untilSettled(built);
+    const f = parts.adapter.files.get("a.md");
+    expect(f && fromUtf8(f.bytes)).toBe("A\nb\nc\n");
+  });
+
+  it("open-file: the same merge writes the merged text while the view stays clean", async () => {
     const { parts, built } = await mergeHarness(() => [
-      { path: "a.md", editorText: "A\nb\nc\n" },
+      { path: "a.md", dirty: false, flushable: true },
     ]);
     built.service.requestSync("test");
     await untilSettled(built);
@@ -743,7 +941,42 @@ it("M3: reset and trust are refused while a layout halt stands", async () => {
     expect(built.service.lastDeferred).toEqual([]);
   });
 
-  it("open-file: typing that starts after the plan stops a remote deletion at the executor", async () => {
+  it("open-file: a remote deletion removes an open file after it is flushed", async () => {
+    const parts: SharedParts = {
+      adapter: new FakeDataAdapter(),
+      provider: new MemoryProvider(),
+      baseStore: new MemoryBaseStore(),
+    };
+    const revB = parts.provider.seed("b.md", utf8("b\n"));
+    parts.provider.seed(".vaultnest.json", utf8(markerJson("vault-A")));
+    parts.adapter.put("a.md", "v1\n");
+    parts.adapter.put("b.md", "b\n");
+    await parts.baseStore.save({
+      formatVersion: 1,
+      vaultId: "vault-A",
+      cursor: null,
+      entries: {
+        "a.md": { hash: await sha256Hex(utf8("v1\n")), size: 3, rev: "r1" },
+        "b.md": { hash: await sha256Hex(utf8("b\n")), size: 2, rev: revB },
+      },
+    });
+    const world = { dirty: true };
+    const built = buildService(
+      parts,
+      undefined,
+      undefined,
+      () => [{ path: "a.md", dirty: world.dirty, flushable: true }],
+      async () => {
+        world.dirty = false;
+        return true;
+      },
+    );
+    built.service.requestSync("test");
+    await untilSettled(built);
+    expect(parts.adapter.files.has("a.md")).toBe(false);
+  });
+
+  it("open-file: typing that starts after the plan stops a remote deletion when the flush fails", async () => {
     const parts: SharedParts = {
       adapter: new FakeDataAdapter(),
       provider: new MemoryProvider(),
@@ -763,51 +996,22 @@ it("M3: reset and trust are refused while a layout halt stands", async () => {
       },
     });
     let calls = 0;
-    const built = buildService(parts, undefined, undefined, () => {
-      calls++;
-      return [{ path: "a.md", editorText: calls <= 1 ? "v1\n" : "v1\ntyped" }];
-    });
+    const built = buildService(
+      parts,
+      undefined,
+      undefined,
+      () => {
+        calls++;
+        return [{ path: "a.md", dirty: calls > 1, flushable: true }];
+      },
+      async () => false,
+    );
     built.service.requestSync("test");
     await untilSettled(built);
     expect(parts.adapter.files.has("a.md")).toBe(true);
   });
 
-  it("open-file: a buffer matching the base but not the disk defers a merge", async () => {
-    const parts: SharedParts = {
-      adapter: new FakeDataAdapter(),
-      provider: new MemoryProvider(),
-      baseStore: new MemoryBaseStore(),
-    };
-    const rev1 = parts.provider.seed("a.md", utf8("v1\n"));
-    parts.provider.seed(".vaultnest.json", utf8(markerJson("vault-A")));
-    parts.adapter.put("a.md", "v1\nlocal\n");
-    await parts.baseStore.save({
-      formatVersion: 1,
-      vaultId: "vault-A",
-      cursor: null,
-      entries: {
-        "a.md": {
-          hash: await sha256Hex(utf8("v1\n")),
-          size: 3,
-          rev: rev1,
-          cachedBody: utf8("v1\n"),
-        },
-      },
-    });
-    parts.provider.seed("a.md", utf8("v1\nremote\n"));
-    // The buffer holds the base text, not what is on disk: the
-    // verdict must compare against the disk, never the base.
-    const built = buildService(parts, undefined, undefined, () => [
-      { path: "a.md", editorText: "v1\n" },
-    ]);
-    built.service.requestSync("test");
-    await untilSettled(built);
-    const f = parts.adapter.files.get("a.md");
-    expect(f && fromUtf8(f.bytes)).toBe("v1\nlocal\n");
-    expect(built.service.lastDeferred).toEqual(["a.md"]);
-  });
-
-  it("open-file: a remote deletion is deferred while the open buffer is dirty", async () => {
+  it("open-file: a remote deletion is deferred while the open view cannot be flushed", async () => {
     const parts: SharedParts = {
       adapter: new FakeDataAdapter(),
       provider: new MemoryProvider(),
@@ -830,7 +1034,7 @@ it("M3: reset and trust are refused while a layout halt stands", async () => {
       },
     });
     const built = buildService(parts, undefined, undefined, () => [
-      { path: "a.md", editorText: "v1\ntyped" },
+      { path: "a.md", dirty: true, flushable: false },
     ]);
     built.service.requestSync("test");
     await untilSettled(built);

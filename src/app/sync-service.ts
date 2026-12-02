@@ -5,7 +5,7 @@ import {
   UNSUPPORTED_MARKER_ID,
   type Situation,
 } from "../engine/guard";
-import { fromUtf8, normalizeEditorText, sha256Hex } from "../engine/hash";
+import { sha256Hex } from "../engine/hash";
 import { normalizePath, pathKey } from "../engine/paths";
 import { planWithGuards, type PlanSafety } from "../engine/pipeline";
 import { buildTriplets } from "../engine/session";
@@ -51,13 +51,21 @@ export interface SyncServiceEvents {
   onLayoutMigrated?: () => void;
 }
 
-/** One file currently open in a workspace leaf. editorText is the
- *  view's live buffer when the view exposes one (text views); it is
- *  undefined for views whose buffer cannot be inspected (canvas, PDF,
- *  ...), which the open-file deferral treats as possibly edited. */
+/** One file currently open in a workspace leaf. dirty is true when
+ *  the view may hold edits autosave has not flushed yet (the
+ *  tracker's event-based verdict, or a view whose state cannot be
+ *  inspected). flushable is true when sync can make the view save
+ *  on demand — text views can; a canvas cannot. Only a dirty AND
+ *  unflushable file is deferred at plan time; a dirty but flushable
+ *  one is saved by the executor and then merged like any other
+ *  local edit (field fix F-3, discussion round 1). */
 export interface OpenFileState {
   path: string;
-  editorText?: string;
+  dirty: boolean;
+  flushable: boolean;
+  /** The view's type ("markdown", "canvas", ...), for explaining
+   *  a deferral to the user (0.3.1). */
+  viewType?: string;
 }
 
 export interface SyncServiceDeps {
@@ -78,6 +86,31 @@ export interface SyncServiceDeps {
   /** Files open in any editor leaf (PLAN.md 8.3). One entry per leaf:
    *  the same path may appear more than once. */
   openFiles: () => OpenFileState[];
+  /**
+   * Prune the open-file tracker's state against the current leaf
+   * set. Called once per fresh run (never on replan rounds), so
+   * the tracker's absence grace is counted in runs, not in
+   * snapshots (review SEN-17, SEN-28).
+   */
+  pruneOpenFiles?: () => void;
+  /**
+   * Flush the open views of a path: ask each text view to save, so
+   * its edits land on disk and join the merge as local content.
+   * Returns false when an unflushable view (canvas) holds the file.
+   */
+  flushOpenFile: (path: string) => Promise<boolean>;
+  /**
+   * The reason the last flush of a path was refused, when the
+   * production flushOpenFile recorded one: "view:<type>",
+   * "save-failed", or "leafless-editor" (0.3.1).
+   */
+  flushBlockReason?: (path: string) => string | undefined;
+  /**
+   * Tell the user why a file's sync is waiting (0.3.1). The status
+   * bar only counts deferrals; without a reason, a stuck file is
+   * undiagnosable from outside. Implementations dedupe.
+   */
+  noteDeferral?: (path: string, reason: string) => void;
 }
 
 const MAX_REPLAN_ROUNDS = 3;
@@ -446,29 +479,18 @@ export class SyncService {
   }
 
   /**
-   * The merged live buffer for one path across every leaf showing
-   * it: the shared text when all leaves agree, undefined when any
-   * leaf cannot expose a buffer or they disagree, null when the
-   * file is not open at all. The executor consults this immediately
-   * before overwriting or trashing a file (field-fix review M-1).
+   * The executor's preparation before reading, overwriting or
+   * trashing a file (field-fix review M-1): have any open view of
+   * the path save, unconditionally. The dirty verdict must not gate
+   * this — views that never fire editor-change (Kanban and other
+   * TextFileView subclasses) look permanently clean to the tracker,
+   * and a no-op save emits no event to clear a stuck verdict
+   * (review SEN-13, SEN-14). Whether the flush changed anything is
+   * judged afterwards by the executor's disk comparison, which is
+   * the real gate.
    */
-  private mergedOpenBuffer(path: string): string | null | undefined {
-    const caseInsensitive = this.deps.provider.capabilities.caseInsensitivePaths;
-    const keyOf = (p: string): string =>
-      caseInsensitive ? pathKey(p) : normalizePath(p);
-    const target = keyOf(path);
-    let seen = false;
-    let result: string | undefined;
-    for (const open of this.deps.openFiles()) {
-      if (keyOf(open.path) !== target) continue;
-      if (!seen) {
-        seen = true;
-        result = open.editorText;
-      } else if (result === undefined || result !== open.editorText) {
-        result = undefined;
-      }
-    }
-    return seen ? result : null;
+  private async prepareOpenFile(path: string): Promise<boolean> {
+    return this.deps.flushOpenFile(path);
   }
 
   private async runLoop(reason: string): Promise<void> {
@@ -489,6 +511,13 @@ export class SyncService {
 
   private async runOnce(reason: string, replanRound = 0): Promise<void> {
     if (this.disposed) return;
+    // Reset the deferred record at the door of a fresh run, so a
+    // halt or error later cannot leave a stale count on the status
+    // display (review SEN-26). Replan rounds accumulate instead.
+    if (replanRound === 0) {
+      this.lastDeferred = [];
+      this.deps.pruneOpenFiles?.();
+    }
     const { logger, events } = this.deps;
     const settings = this.deps.settings();
     if (settings.pausedOnThisDevice) {
@@ -556,7 +585,12 @@ export class SyncService {
       }
 
       const maxBytes = settings.maxFileSizeMb * 1024 * 1024;
+      // Phase timings, so "sync feels slow" can be attributed to a
+      // phase (local scan vs. remote listing vs. transfers) from the
+      // debug log instead of guessed (discussion round 1).
+      const tScan = Date.now();
       const scan = await this.deps.local.scan(base, maxBytes);
+      const scanMs = Date.now() - tScan;
       this.lastOversized = scan.oversized;
       this.lastBlocked = [...scan.collided];
       if (scan.collided.length > 0) {
@@ -566,7 +600,9 @@ export class SyncService {
       }
 
       const markerRead = await readMarker(provider);
+      const tRemote = Date.now();
       const remoteAll = await provider.listAll();
+      const remoteMs = Date.now() - tRemote;
       // The same exclusions as the local scan apply to the remote side:
       // config files and OS junk in the remote folder are not vault
       // content and must never be downloaded or deleted (review N1).
@@ -668,62 +704,41 @@ export class SyncService {
       );
       let ops = planned.ops;
 
-      // Never write into a file whose editor holds unsaved changes
-      // (PLAN.md 8.3); those ops are deferred to a later sync. An open
-      // file whose buffer still matches the disk content the planner
-      // saw is safe to write: the view reloads it, exactly as it does
-      // for an edit made outside the app. Deferring every open file
-      // would defer pulls forever on mobile, where the note being
-      // read is always open (field report, 2026-12-02).
+      // A pull-type op on a file that is open in a view which can
+      // neither be inspected nor flushed (a canvas) is deferred to
+      // a later sync (PLAN.md 8.3). Everything else proceeds: the
+      // executor has the open view save first, so its edits join
+      // the merge as local content instead of being waited out.
+      // Deferring every dirty open file made pulls stall forever on
+      // mobile, where the note being read is always open (field
+      // report, 2026-12-02; field fix F-3, discussion round 1).
       const caseInsensitive = provider.capabilities.caseInsensitivePaths;
       const keyOfOpen = (p: string): string =>
         caseInsensitive ? pathKey(p) : normalizePath(p);
-      // One verdict per path: a path counts as untouched only when
-      // every leaf showing it exposes the same buffer text. A leaf
-      // without a readable buffer (canvas, PDF, ...) keeps the path
-      // deferred, as before.
-      const openByKey = new Map<string, string | undefined>();
+      const blockedOpenKeys = new Set<string>();
+      const blockedOpenReasons = new Map<string, string>();
       for (const open of this.deps.openFiles()) {
-        const key = keyOfOpen(open.path);
-        if (!openByKey.has(key)) {
-          openByKey.set(key, open.editorText);
-        } else {
-          const prev = openByKey.get(key);
-          if (prev === undefined || prev !== open.editorText) {
-            openByKey.set(key, undefined);
-          }
+        if (open.dirty && !open.flushable) {
+          blockedOpenKeys.add(keyOfOpen(open.path));
+          blockedOpenReasons.set(
+            keyOfOpen(open.path),
+            `view:${open.viewType ?? "unknown"}`,
+          );
         }
       }
-      this.lastDeferred = [];
-      if (openByKey.size > 0) {
+      // Deferrals accumulate across replan rounds (the reset lives
+      // at the top of runOnce): resetting per round would erase the
+      // first round's deferrals from the status display
+      // (review SEN-18).
+      if (blockedOpenKeys.size > 0) {
         const deferredTypes = new Set(["download", "merge", "conflict", "delete-local"]);
-        // Only paths a pull-type op would actually write need a
-        // verdict. For those, compare the buffer with the disk as
-        // text (BOM and line endings folded): a CRLF or BOM file
-        // whose buffer is untouched is clean, not edited (review
-        // L-1). The executor re-checks the live buffer immediately
-        // before writing (review M-1); this verdict only keeps an
-        // op out of the plan when the answer is already known.
-        const candidateKeys = new Set(
-          ops
-            .filter((op) => deferredTypes.has(op.type))
-            .map((op) => keyOfOpen(op.path)),
-        );
-        const cleanOpenKeys = new Set<string>();
-        for (const [key, text] of openByKey) {
-          if (text === undefined || !candidateKeys.has(key)) continue;
-          const triplet = triplets.find((t) => keyOfOpen(t.path) === key);
-          if (!triplet?.local) continue;
-          const disk = await this.deps.local.read(triplet.path);
-          if (disk === null) continue;
-          if (normalizeEditorText(text) === normalizeEditorText(fromUtf8(disk))) {
-            cleanOpenKeys.add(key);
-          }
-        }
         ops = ops.filter((op) => {
-          const key = keyOfOpen(op.path);
-          if (openByKey.has(key) && !cleanOpenKeys.has(key) && deferredTypes.has(op.type)) {
-            this.lastDeferred.push(op.path);
+          if (blockedOpenKeys.has(keyOfOpen(op.path)) && deferredTypes.has(op.type)) {
+            if (!this.lastDeferred.includes(op.path)) this.lastDeferred.push(op.path);
+            this.deps.noteDeferral?.(
+              op.path,
+              blockedOpenReasons.get(keyOfOpen(op.path)) ?? "view:unknown",
+            );
             return false;
           }
           return true;
@@ -757,6 +772,7 @@ export class SyncService {
 
       if (this.disposed) return;
 
+      const tExec = Date.now();
       const report: ExecutionReport = await executePlan(ops, triplets, {
         provider,
         local: this.deps.local,
@@ -770,7 +786,7 @@ export class SyncService {
           if (!this.disposed) await this.deps.baseStore.save(b);
         },
         shouldStop: () => this.disposed,
-        readOpenBuffer: (path) => this.mergedOpenBuffer(path),
+        prepareOpenFile: (path) => this.prepareOpenFile(path),
         versions: this.deps.versions,
         mergeText: mergeMarkdown,
         deviceName: this.deps.deviceName,
@@ -786,6 +802,27 @@ export class SyncService {
         await this.deps.baseStore.save(base);
         this.lastSyncAt = new Date();
       }
+      // Ops the executor stopped because an open view could not be
+      // flushed count as deferred for the status display, like the
+      // plan-level deferrals (review SEN-24). A path that a later
+      // replan round applied is not deferred anymore, even if an
+      // earlier round deferred or blocked it (review SEN-29).
+      for (const op of report.blocked) {
+        if (!this.lastDeferred.includes(op.path)) this.lastDeferred.push(op.path);
+        this.deps.noteDeferral?.(
+          op.path,
+          this.deps.flushBlockReason?.(op.path) ?? "save-failed",
+        );
+      }
+      if (report.applied.length > 0) {
+        const appliedKeys = new Set(report.applied.map((o) => pathKey(o.path)));
+        this.lastDeferred = this.lastDeferred.filter(
+          (p) => !appliedKeys.has(pathKey(p)),
+        );
+      }
+      logger.debug(
+        `timing: scan=${scanMs}ms list=${remoteMs}ms exec=${Date.now() - tExec}ms`,
+      );
       logger.info(
         `sync done: ${report.applied.length} applied, ${report.failed.length} failed, ${this.lastDeferred.length} deferred`,
       );

@@ -24,6 +24,12 @@ const en = {
   "notice.revokeFailed":
     "Vault nest: the authorization could not be revoked at Dropbox. To be sure, remove VaultNest Obsidian in Dropbox Settings > Connected apps.",
   "notice.halted": "Vault nest: sync stopped for safety",
+  "notice.deferredView":
+    "Vault Nest: sync is waiting for '{name}', which is open in a view that cannot be saved automatically. Open it in the normal editor, or close that view, to let sync continue.",
+  "notice.deferredEditor":
+    "Vault Nest: sync is waiting for '{name}', which is being edited somewhere that cannot be saved automatically (for example, inside a canvas). Finish editing there to let sync continue.",
+  "notice.deferredSaveFailed":
+    "Vault Nest: sync is waiting for '{name}': saving the open editor failed.",
   "modal.massDeletion.title": "This sync deletes many files",
   "modal.cancel": "Cancel sync",
   "modal.continue": "Continue",
@@ -87,6 +93,12 @@ const ja: Record<MessageKey, string> = {
   "notice.revokeFailed":
     "Vault nest: Dropbox 側で認可を取り消せませんでした。確実にするには、Dropbox の設定 > 接続済みアプリで VaultNest Obsidian を削除してください。",
   "notice.halted": "Vault nest: 安全のため同期を停止しました",
+  "notice.deferredView":
+    "Vault nest: 「{name}」は自動で保存できないビューで開かれているため、同期が待っています。通常のエディタで開き直すか、そのビューを閉じると同期が進みます。",
+  "notice.deferredEditor":
+    "Vault nest: 「{name}」は自動で保存できない場所（キャンバスの中など）で編集中のため、同期が待っています。その編集を終えると同期が進みます。",
+  "notice.deferredSaveFailed":
+    "Vault nest: 「{name}」を開いているエディタの保存に失敗したため、同期が待っています。",
   "modal.massDeletion.title": "この同期では多くのファイルが削除されます",
   "modal.cancel": "同期を中止",
   "modal.continue": "続行する",

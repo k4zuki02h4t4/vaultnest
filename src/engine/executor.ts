@@ -4,9 +4,7 @@ import type { BaseStoreData } from "../state/store";
 import type { ContentTransform } from "../transform/transform";
 import {
   decodeUtf8Strict,
-  fromUtf8,
   hasBom,
-  normalizeEditorText,
   sha256Hex,
   stripBom,
   utf8,
@@ -55,13 +53,16 @@ export interface ExecutorDeps {
    */
   shouldStop?: () => boolean;
   /**
-   * Live editor buffer for a path, consulted before overwriting or
-   * trashing a local file: a string when every open leaf exposes the
-   * same buffer text, null when the file is not open, undefined when
-   * it is open but no buffer can be read. Disk checks cannot see
-   * keystrokes autosave has not flushed yet (field-fix review M-1).
+   * Make a path safe to overwrite or trash: flush any open view's
+   * unflushed edits to disk (the view's own save), returning false
+   * when the file is open somewhere that cannot be flushed.
+   * Consulted immediately before writing, because disk checks cannot
+   * see unflushed keystrokes (field-fix review M-1). Flushing first
+   * and merging second — instead of deferring on a dirty guess — is
+   * what keeps pulls working on files that stay open (field fix
+   * F-3, discussion round 1).
    */
-  readOpenBuffer?: (path: string) => string | null | undefined;
+  prepareOpenFile?: (path: string) => Promise<boolean>;
 }
 
 export interface ExecutionReport {
@@ -69,11 +70,27 @@ export interface ExecutionReport {
   /** Ops that failed with an ordinary error; the rest of the plan continued. */
   failed: { op: Operation; error: Error }[];
   /**
+   * Ops stopped because an open view of the file could not be
+   * flushed (review SEN-24). Distinct from "the world changed":
+   * replanning cannot help, so these do not set needsReplan; the
+   * service reports them as deferred instead.
+   */
+  blocked: Operation[];
+  /**
    * True when the world changed while the plan ran (rev mismatch, content
    * changed under us). The caller should rebuild the plan and run again
    * rather than forcing anything.
    */
   needsReplan: boolean;
+}
+
+/** Thrown inside the executor when a flush is refused; caught by
+ *  executePlan and recorded as a blocked op (review SEN-24). */
+export class FlushBlockedError extends Error {
+  constructor(path: string) {
+    super(`open file could not be flushed: ${path}`);
+    this.name = "FlushBlockedError";
+  }
 }
 
 /**
@@ -90,7 +107,7 @@ export async function executePlan(
   deps: ExecutorDeps,
 ): Promise<ExecutionReport> {
   const byPath = new Map(triplets.map((t) => [t.path, t]));
-  const report: ExecutionReport = { applied: [], failed: [], needsReplan: false };
+  const report: ExecutionReport = { applied: [], failed: [], blocked: [], needsReplan: false };
 
   for (const op of ops) {
     if (deps.shouldStop?.()) {
@@ -112,7 +129,10 @@ export async function executePlan(
         deps.logger.debug(`op skipped (world changed): ${op.type} ${op.path}`);
       }
     } catch (err) {
-      if (
+      if (err instanceof FlushBlockedError) {
+        report.blocked.push(op);
+        deps.logger.debug(`op blocked (open file not flushable): ${op.type} ${op.path}`);
+      } else if (
         err instanceof ProviderError &&
         (err.code === "rev-mismatch" || err.code === "already-exists")
       ) {
@@ -255,12 +275,19 @@ async function download(op: Operation, t: FileTriplet, deps: ExecutorDeps): Prom
   return true;
 }
 
-/** True when the local file is still exactly what the planner saw. */
+/**
+ * True when the local file is still exactly what the planner saw.
+ * The flush comes FIRST, the disk read second (review SEN-12): an
+ * open view's save is asked for before anything is compared, so
+ * edits it writes out are seen by the comparison — and stop the op
+ * like any other change — instead of being overwritten by it.
+ */
 async function localStillAsPlanned(
   path: string,
   t: FileTriplet,
   deps: ExecutorDeps,
 ): Promise<boolean> {
+  await openEditsClear(path, deps);
   const current = await deps.local.read(path);
   if (t.local) {
     if (current === null || (await sha256Hex(current)) !== t.local.hash) {
@@ -269,46 +296,37 @@ async function localStillAsPlanned(
   } else if (current !== null) {
     return false;
   }
-  return bufferStillAsPlanned(path, t, deps, current);
+  return true;
 }
 
 /**
  * The disk half of localStillAsPlanned cannot see keystrokes that
  * autosave has not flushed yet (Obsidian saves about 2s after typing
- * stops). Before overwriting or trashing a file, also compare the
- * live editor buffer with the disk: a buffer that differs — or one
- * nobody can read — stops the op exactly like a changed disk does
- * (field-fix review M-1). The comparison is text-based with BOM and
- * line endings folded (normalizeEditorText), so a CRLF file whose
- * buffer matches its disk is not mistaken for edited.
+ * stops), so before overwriting or trashing a file, any open view
+ * is first asked to save: its edits land on disk and join the plan
+ * as ordinary local content (field-fix review M-1, discussion
+ * round 1). A file that is not open, or whose views all flushed,
+ * is clear; a view that cannot be flushed stops the op with a
+ * FlushBlockedError, which executePlan records as blocked rather
+ * than as a world change (review SEN-24).
  */
-async function bufferStillAsPlanned(
-  path: string,
-  t: FileTriplet,
-  deps: ExecutorDeps,
-  current: Uint8Array | null,
-): Promise<boolean> {
-  if (!deps.readOpenBuffer) return true;
-  const buffer = deps.readOpenBuffer(path);
-  if (buffer === null) return true; // not open: nothing unsaved exists
-  if (buffer === undefined) return false; // open but unreadable: stay safe
-  // Compare against the bytes the caller already verified, never a
-  // second read: an autosave landing between two reads would make
-  // a dirty buffer look clean (round 2, L-5).
-  if (!t.local || current === null) return false;
-  return normalizeEditorText(buffer) === normalizeEditorText(fromUtf8(current));
+async function openEditsClear(path: string, deps: ExecutorDeps): Promise<void> {
+  if (!deps.prepareOpenFile) return;
+  if (!(await deps.prepareOpenFile(path))) throw new FlushBlockedError(path);
 }
 
 async function deleteLocal(op: Operation, t: FileTriplet, deps: ExecutorDeps): Promise<boolean> {
-  // The planner only plans this when local == base. Re-verify (I3): if the
-  // user typed something since, keep the file and let the next plan decide.
+  // The planner only plans this when local == base. Flush first,
+  // then re-verify (I3, review SEN-12): if an open view's save —
+  // or the user's typing behind it — changed the file, keep it and
+  // let the next plan decide.
+  await openEditsClear(op.path, deps);
   const current = await deps.local.read(op.path);
   if (!current) {
     delete deps.base.entries[op.path];
     return true;
   }
   if (!t.base || (await sha256Hex(current)) !== t.base.hash) return false;
-  if (!(await bufferStillAsPlanned(op.path, t, deps, current))) return false;
   await deps.local.trash(op.path);
   delete deps.base.entries[op.path];
   return true;
@@ -319,6 +337,9 @@ async function resolveConflict(
   t: FileTriplet,
   deps: ExecutorDeps,
 ): Promise<boolean> {
+  // Flush before reading, as in merge (review SEN-12): the local
+  // side of a conflict must include what the open view holds.
+  await openEditsClear(op.path, deps);
   const localBytes = await deps.local.read(op.path);
   if (!localBytes || !t.local) return false;
   if ((await sha256Hex(localBytes)) !== t.local.hash) return false;
@@ -389,6 +410,10 @@ async function merge(
   t: FileTriplet,
   deps: ExecutorDeps,
 ): Promise<boolean> {
+  // Flush before reading anything: the merge must run against what
+  // the open view actually holds, not a pre-save snapshot of it
+  // (review SEN-12).
+  await openEditsClear(op.path, deps);
   const baseEntry = deps.base.entries[op.path];
   if (!baseEntry?.cachedBody) return resolveConflict(op, t, deps);
 
@@ -417,13 +442,16 @@ async function merge(
   }
   if (!outcome.clean) return resolveConflict(op, t, deps);
 
+  // The user may have typed during the download/merge; never overwrite
+  // keystrokes that exist nowhere else (review H4, I1/I3). This final
+  // verification comes before the version saves on purpose: when it
+  // stops the op, no unused pre-merge copies are left behind
+  // (review SEN-22).
+  if (!(await localStillAsPlanned(op.path, t, deps))) return false;
+
   // Keep both pre-merge versions before anything is overwritten (PLAN 9.2).
   await deps.versions.save(op.path, "local", localBytes);
   await deps.versions.save(op.path, "remote", remoteBytes);
-
-  // The user may have typed during the download/merge; never overwrite
-  // keystrokes that exist nowhere else (review H4, I1/I3).
-  if (!(await localStillAsPlanned(op.path, t, deps))) return false;
 
   const mergedBody = utf8(outcome.text);
   const mergedBytes = bom ? withBom(mergedBody) : mergedBody;
