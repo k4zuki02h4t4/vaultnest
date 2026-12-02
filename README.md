@@ -5,44 +5,44 @@
 <a href='https://ko-fi.com/Q7R42BNLUM' target='_blank'><img height='28' style='border:0px;height:28px;' src='https://storage.ko-fi.com/cdn/kofi4.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
 <a href="https://www.buymeacoffee.com/k4zuki02h4t4" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-violet.png" alt="Buy Me a Coffee" height='28' border='0' style="border:0px;height:28px" ></a>
 
-Vault Nest は、Obsidian の vault を Dropbox と同期するコミュニティプラグインです。PC とモバイルの両方で動きます。
+English | [日本語](README-jp.md)
 
-編集すると自動で同期します。複数の端末で同じファイルを編集した場合は、重なる部分がなければ自動でマージし、まとめられない場合はどちらも消さず、競合コピーとして残します。一度に大量のファイルが消えるような同期では、実行前に確認を求めます。安全のため、同期そのものを止めることもあります。大切なノートを失わないことを、いちばん大事にしています。
+Vault Nest is a community plugin for Obsidian that syncs your vault with Dropbox. It works on both desktop and mobile. A Dropbox account is required to use it.
 
-*Vault Nest syncs your Obsidian vault with Dropbox, with three-way merge and safety guards.*
+When you edit a note, Vault Nest syncs it automatically. If the same file was edited on two devices, it merges the changes when they do not overlap. When the changes cannot be merged, it keeps both versions as a conflict copy instead of deleting one. If a sync would delete many files at once, Vault Nest asks you first, and it stops syncing rather than risk losing your notes. Keeping your notes safe comes first.
 
-> **開発中のソフトウェアです（バージョン 0.3.1）**
-> まだコミュニティプラグインの一覧には掲載されていません。試す場合は、必ず vault のバックアップを取ってから使ってください。
+> **Software in development (version 0.3.1)**
+> Vault Nest is not listed in the community plugin directory yet. If you try it, back up your vault first.
 
-## 特徴
+## Features
 
-- Dropbox 同期：Dropbox の App Folder（`アプリ/VaultNest Obsidian/`）だけを使うので、Dropbox 全体へのアクセスは求めません
-- vault ごとのフォルダ：App Folder の中に vault 名のフォルダを作り、その中だけを同期します。1つの Dropbox アカウントで複数の vault を同期できます
-- 自動同期：Obsidian の起動時、編集が止まってから数秒後、アプリに戻ってきたとき、開いたままのときは30秒ごとに同期します
-- 3方向マージ：同じ Markdown ファイルを複数端末で編集しても、重ならない変更は自動でまとめます。frontmatter（ファイルの先頭に書く設定部分）も項目ごとにマージします
-- 競合コピー：自動でまとめられない編集は、どちらかを消すのではなく競合コピーとして残します
-- 大量削除ガード：20件以上、または全体の10%を超える削除を含む同期は、実行前に確認します
-- vault の取り違え防止：リモートフォルダに目印ファイル（`.vaultnest.json`）を置き、別の vault のフォルダとは同期しません。フォルダが消えたり空になったりした場合は、ローカルのファイルを消したりせず、同期を止めます
-- トークンの安全な保管：Dropbox のアクセストークンは Obsidian の SecretStorage にだけ保存し、vault 内のファイルには書きません
-- PC・モバイル両対応：同じプラグインがデスクトップ版とモバイル版の Obsidian で動きます
-- 英語・日本語対応：Obsidian の表示言語に合わせて UI が切り替わります
+- Dropbox sync: Vault Nest uses only its App Folder (`Apps/VaultNest Obsidian/`) in Dropbox. It never asks for access to the rest of your Dropbox
+- One folder per vault: inside the App Folder, each vault syncs into a folder named after the vault, so one Dropbox account can sync several vaults
+- Automatic sync: Vault Nest syncs when Obsidian starts, a few seconds after you stop editing, when you come back to the app, and every 30 seconds while the app stays open
+- Three-way merge: if the same Markdown file was edited on several devices, changes that do not overlap are merged automatically. Frontmatter (the settings block at the top of a file) is merged key by key
+- Conflict copies: edits that cannot be merged are kept as a conflict copy. Neither version is deleted
+- Mass deletion guard: a sync that would delete 20 or more files, or more than 10% of all files, asks for your confirmation first
+- No mixing up vaults: a marker file (`.vaultnest.json`) in the remote folder ties it to one vault, so Vault Nest never syncs a folder that belongs to another vault. If the folder is emptied or disappears, sync stops instead of deleting local files
+- Tokens stored safely: Dropbox access tokens are stored only in Obsidian's SecretStorage. They are never written to files in your vault
+- Desktop and mobile: the same plugin runs on Obsidian for desktop and for mobile
+- English and Japanese: the interface follows Obsidian's display language
 
-## 動作環境
+## Requirements
 
-- Obsidian 1.15.1 以上
-- Dropbox アカウント
+- Obsidian 1.15.1 or later
+- A Dropbox account (required — Vault Nest cannot sync without one)
 
-## インストール
+## Installation
 
-現在は手動インストールのみです。
+Vault Nest is not in the community plugin directory yet, so installation is manual.
 
-1. このリポジトリをビルドして `main.js` を用意します（次の「ビルド方法」参照）
-2. vault の `.obsidian/plugins/vaultnest/` フォルダを作り、`main.js` と `manifest.json` を置きます
-3. Obsidian の「設定 > コミュニティプラグイン」で Vault Nest を有効にします
+1. Download `main.js` and `manifest.json` from the [latest release](https://github.com/k4zuki02h4t4/vaultnest/releases/latest). The archive file on that page contains both files
+2. Create the folder `.obsidian/plugins/vaultnest/` in your vault and put both files in it
+3. In Obsidian, open Settings > Community plugins and turn on Vault Nest
 
-## ビルド方法
+## Building
 
-必要なものは Node.js と npm です。
+You need Node.js and npm.
 
 ```sh
 git clone https://github.com/k4zuki02h4t4/vaultnest.git
@@ -51,72 +51,88 @@ npm ci
 npm run build
 ```
 
-`npm run build` で型チェックが走り、プラグイン本体の `main.js` が生成されます。
+`npm run build` type-checks the code and produces `main.js`.
 
-開発時によく使うコマンド:
+Commands used often during development:
 
-| コマンド | 内容 |
+| Command | What it does |
 | --- | --- |
-| `npm run dev` | 変更を監視して `main.js` を自動で再生成します |
-| `npm test` | テストを実行します |
-| `npm run typecheck` | 型チェックだけを実行します |
+| `npm run dev` | Watches for changes and rebuilds `main.js` |
+| `npm test` | Runs the tests |
+| `npm run typecheck` | Runs the type check only |
 
-## 使用方法
+## How to use
 
-### 1. Dropbox に接続する
+### 1. Connect Dropbox
 
-1. Obsidian の「設定 > Vault Nest」を開きます
-2. 「Dropbox 接続」の「接続する」を押します
-3. ブラウザで Dropbox の認可画面が開くので、アクセスを許可します
-4. 自動で Obsidian に戻り、接続が完了します
+1. Open Settings > Vault Nest in Obsidian
+2. Press "Connect" under "Dropbox connection"
+3. Dropbox opens in your browser. Approve the access
+4. You are sent back to Obsidian, and the connection is complete
 
-認可には Dropbox の App Folder へのアクセスだけを使います。パスワードがプラグインに渡ることはありません。
+The approval only covers the App Folder. Your Dropbox password is never given to the plugin.
 
-### 2. 同期する
+### 2. Syncing
 
-接続が終われば、あとは自動で同期されます。
+After connecting, syncing is automatic.
 
-- 編集すると、入力が止まってから約5秒後に同期します（入力中も最大60秒に1回は同期します）
-- Obsidian を開いたときや、Obsidian の画面に戻ったときにも同期します
-- Obsidian を開いたままのときは、30秒ごとに同期します
-- いますぐ同期したいときは、リボンの同期アイコンか、コマンドパレットの「今すぐ同期」を使います
+- When you edit, Vault Nest syncs about 2 seconds after you stop typing (and at least once a minute while you keep typing)
+- It also syncs when Obsidian opens and when you return to the app
+- While Obsidian stays open, it syncs every 30 seconds
+- To sync right away, use the sync icon in the ribbon or the "Sync now" command in the command palette
 
-初めての同期では、ローカルとリモートのファイルを突き合わせて取り込みます。このとき削除は行われません。
+The first sync compares the local and remote files and brings them together. It never deletes anything.
 
-同期先は、App Folder の中の vault 名のフォルダ（例：`アプリ/VaultNest Obsidian/Personal/`）です。同じ名前の vault は同じフォルダを使うので、別々の vault として扱いたいときは vault の名前を変えてください。
+Files sync into the folder named after your vault inside the App Folder (for example, `Apps/VaultNest Obsidian/Personal/`). Two vaults with the same name share one folder, so rename a vault if you want to keep them separate.
 
-バージョン 0.1.x から更新した場合は、初回の同期で App Folder の直下にあったファイルが vault 名のフォルダへ自動で移動します。移動が終わるまでは、他の端末で旧バージョンのまま同期しないでください。どの端末も早めに 0.2.0 以降へ更新しておくと安心です。
+If you are updating from version 0.1.x, the first sync moves the files that were at the top of the App Folder into the vault's folder. Until that move is done, do not sync with an old version on another device. Updating every device to 0.2.0 or later soon is the safe path.
 
-### 3. 設定項目
+### 3. Settings
 
-| 項目 | 内容 |
+| Setting | What it does |
 | --- | --- |
-| Dropbox 接続 | Dropbox に接続します。接続を解除すると、Dropbox 側の認可も取り消します |
-| 自動同期 | 自動同期のオン・オフを切り替えます |
-| この端末では同期を止める | 共存モードです。この端末では Dropbox アプリや Dropsync など別の方法で同期している場合に使います |
-| デバッグログ | この端末に詳細なログを記録します（初期設定はオフ）。ログにトークンは含まれず、端末の外に出ることもありません |
+| Dropbox connection | Connects Dropbox. Disconnecting also revokes the approval on the Dropbox side |
+| Automatic sync | Turns automatic sync on or off |
+| Pause sync on this device | Coexistence mode, for a device where another method (the Dropbox app, Dropsync, ...) already syncs this vault |
+| Debug log | Records detailed logs on this device (off by default). Logs never contain tokens and never leave the device |
 
-### 4. 同期が止まったとき
+### 4. When sync stops
 
-安全のために同期を止めた場合は、通知に理由が表示されます。設定画面には、状況に応じた復旧用の操作があります。
+When Vault Nest stops syncing for safety, a notice explains why. The settings page offers recovery actions for each situation.
 
-- リンクをリセット：この端末の同期状態を忘れて、最初からリンクし直します。何も削除されず、次の同期はマージとコピーだけを行います
-- この端末のファイルを正とする：この端末で本当に大量のファイルを消した場合に使います。現在のローカルを正として、削除を他の端末にも反映します（大量削除の確認はそのまま行われます）
-- 目印ファイルを修復：リモートの目印ファイル（`.vaultnest.json`）が読めなくなったときに、この vault の目印として書き直します
+- Reset the link: forgets this device's sync state and links again from scratch. Nothing is deleted, and the next sync only merges and copies
+- Trust this device's files: for when you really did delete many files on this device. The current local files become the truth, and the deletions are reflected to other devices (the mass deletion confirmation still applies)
+- Repair the marker file: rewrites the remote marker file (`.vaultnest.json`) as this vault's marker when it can no longer be read
 
-別の vault のフォルダに接続してしまった場合は、これらの操作ではなく接続を解除してください。
+If you connected a folder that belongs to a different vault, do not use these actions. Disconnect instead.
 
-## 現在の制限
+## Network use and privacy
 
-- 同期先は Dropbox のみです。他のプロバイダ（次の候補は Google Drive）を増やせる設計にはなっています
-- `.obsidian` フォルダは同期しません（設定やプラグイン構成は端末ごとに分かれます）
-- 同期できるファイルサイズの上限は初期設定で 50 MB です
-- 暗号化は未実装です（将来のバージョンで、オン・オフできる機能として追加する予定です）
+- Vault Nest talks only to Dropbox. It uses the Dropbox API to send and receive your files, and the Dropbox website for the sign-in approval
+- Your files travel between your devices through the App Folder in your own Dropbox account. They are not sent anywhere else
+- Vault Nest has no telemetry. It collects no usage data, on the device or on a server, and it shows no ads
+- Vault Nest reads and writes only files inside your vault. It does not open files elsewhere on your device
+- The plugin is free. Donations are voluntary and do not unlock any features
 
-## 寄付
+For details, see the [privacy policy](docs/privacy-policy.html).
 
-開発を応援したい場合は、上のボタンから GitHub Sponsors / Ko-fi / Buy Me a Coffee を利用できます。見返りのない純粋な寄付で、プラグインの機能に差はつきません。
+## Current limitations
 
-## ライセンス
+- Dropbox is the only sync destination. The design allows more providers later (Google Drive is the next candidate)
+- The `.obsidian` folder is not synced, so settings and plugin setups stay per device
+- The file size limit is 50 MB by default
+- Encryption is not implemented yet. It is planned as an option you can turn on or off in a later version
+
+## Donations
+
+If you want to support development, you can use GitHub Sponsors, Ko-fi, or Buy Me a Coffee from the buttons at the top. Donations are gifts with nothing in return, and they make no difference to the plugin's features.
+
+## Third-party software
+
+Vault Nest bundles [node-diff3](https://www.npmjs.com/package/node-diff3) (MIT License) for three-way merges. Its diff code comes from Project Synchrotron. Copyright (c) 2006, 2008 Tony Garnock-Jones and LShift Ltd.; copyright (c) 2019-2026 Bryan Housel.
+
+## License
 
 [MIT License](LICENSE)
+
+Vault Nest is a community plugin. It is not affiliated with Obsidian or Dropbox.
