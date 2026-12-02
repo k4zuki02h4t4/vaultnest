@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+
+# Build output — main.js is built by `npm run build` and attached to
+# GitHub releases; it is not committed (Obsidian sample-plugin convention).
+main.js
+*.map
+
+# Release bundles built locally for manual/BRAT distribution
+*.zip
+
+# Internal working documents: review ledgers and audit working notes
+# are kept locally, not in the public tree.
+review/
+
+# Plugin runtime data. data.json lives in the vault in real installs;
+# a copy must never be committed (it can hold user settings).
+data.json
+
+# Secrets and credentials (the Dropbox app key in source is a public
+# identifier for a PKCE public client; real secrets never belong here)
+.env
+.env.*
+*.pem
+*.key
+
+# Local test vaults and Obsidian state
+.obsidian/
+
+# OS and editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Logs
+*.log

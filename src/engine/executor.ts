@@ -1,0 +1,425 @@
+import type { Logger } from "../log/log";
+import { ProviderError, type SyncProvider } from "../providers/provider";
+import type { BaseStoreData } from "../state/store";
+import type { ContentTransform } from "../transform/transform";
+import { decodeUtf8Strict, hasBom, sha256Hex, stripBom, utf8, withBom } from "./hash";
+import { conflictCopyPath, isMarkdownFile, numberedVariant } from "./paths";
+import type { FileTriplet, Operation } from "./types";
+import type { MergeOutcome } from "../merge/merge3";
+
+/** The vault side of the world. Implemented over Obsidian's adapter in the
+ *  app, and in memory for tests. */
+export interface LocalAdapter {
+  read(path: string): Promise<Uint8Array | null>;
+  write(path: string, bytes: Uint8Array): Promise<void>;
+  /** Delete via the user's trash, never a hard delete (PLAN.md 10.3). */
+  trash(path: string): Promise<void>;
+  exists(path: string): Promise<boolean>;
+}
+
+/** Where pre-merge versions are kept so a merge can be undone (PLAN.md 9.2). */
+export interface VersionSink {
+  save(path: string, side: "local" | "remote", bytes: Uint8Array): Promise<void>;
+}
+
+export interface ExecutorDeps {
+  provider: SyncProvider;
+  local: LocalAdapter;
+  transform: ContentTransform;
+  /** Working copy of the base; committed via commitBase after every op. */
+  base: BaseStoreData;
+  commitBase: (base: BaseStoreData) => Promise<void>;
+  versions: VersionSink;
+  mergeText: (base: string, local: string, remote: string) => MergeOutcome;
+  deviceName: string;
+  now: () => Date;
+  logger: Logger;
+  /** Optional stat source so base entries can record mtime for the
+   *  scanner's hash-skip optimization (PLAN.md 7.3). */
+  localStat?: (path: string) => Promise<{ size: number; mtime?: number } | null>;
+  /** Upper bound for caching a markdown body as a future merge base. */
+  mergeBaseCacheLimit: number;
+  /**
+   * Cooperative stop (plugin unload / service dispose): checked before
+   * each op; ops already committed stay committed (I4), the rest are
+   * left for the next plan (audit A-6).
+   */
+  shouldStop?: () => boolean;
+}
+
+export interface ExecutionReport {
+  applied: Operation[];
+  /** Ops that failed with an ordinary error; the rest of the plan continued. */
+  failed: { op: Operation; error: Error }[];
+  /**
+   * True when the world changed while the plan ran (rev mismatch, content
+   * changed under us). The caller should rebuild the plan and run again
+   * rather than forcing anything.
+   */
+  needsReplan: boolean;
+}
+
+/**
+ * Executes a plan op by op. Invariants honored here:
+ *  - I2: remote overwrites are always conditional (rev-checked by provider)
+ *  - I3: a local overwrite happens only after re-verifying that the local
+ *        content is still exactly what the planner saw
+ *  - I4: the base is committed after each confirmed op, so an interruption
+ *        at any point leaves a consistent, resumable state
+ */
+export async function executePlan(
+  ops: readonly Operation[],
+  triplets: readonly FileTriplet[],
+  deps: ExecutorDeps,
+): Promise<ExecutionReport> {
+  const byPath = new Map(triplets.map((t) => [t.path, t]));
+  const report: ExecutionReport = { applied: [], failed: [], needsReplan: false };
+
+  for (const op of ops) {
+    if (deps.shouldStop?.()) {
+      deps.logger.debug("execution stopped (service disposed)");
+      break;
+    }
+    const triplet = byPath.get(op.path);
+    if (!triplet) {
+      report.failed.push({ op, error: new Error(`no triplet for ${op.path}`) });
+      continue;
+    }
+    try {
+      const done = await executeOp(op, triplet, deps);
+      if (done) {
+        report.applied.push(op);
+        await deps.commitBase(deps.base);
+      } else {
+        report.needsReplan = true;
+        deps.logger.debug(`op skipped (world changed): ${op.type} ${op.path}`);
+      }
+    } catch (err) {
+      if (
+        err instanceof ProviderError &&
+        (err.code === "rev-mismatch" || err.code === "already-exists")
+      ) {
+        report.needsReplan = true;
+        deps.logger.debug(`op needs replan: ${op.type} ${op.path} (${err.code})`);
+      } else {
+        report.failed.push({ op, error: err instanceof Error ? err : new Error(String(err)) });
+        deps.logger.warn(`op failed: ${op.type} ${op.path}: ${String(err)}`);
+      }
+    }
+  }
+  return report;
+}
+
+/** Returns false when the op was skipped because the world moved on. */
+async function executeOp(
+  op: Operation,
+  t: FileTriplet,
+  deps: ExecutorDeps,
+): Promise<boolean> {
+  switch (op.type) {
+    case "upload-new":
+      return upload(op, t, deps, { mode: "create" });
+    case "upload-update":
+      return upload(op, t, deps, { mode: "match", rev: op.expectRev });
+    case "download":
+      return download(op, t, deps);
+    case "delete-local":
+      return deleteLocal(op, t, deps);
+    case "delete-remote": {
+      // Re-check: if the user recreated the file since planning, keep it
+      // and let the next plan decide (nothing is lost either way).
+      if ((await deps.local.read(op.path)) !== null) return false;
+      // Enforce expectRev against the CURRENT remote state, read
+      // fresh: a rev served from this run's download cache can be the
+      // triplet-time rev, which would make the check pass trivially
+      // while a peer edit made since (e.g. while a confirmation modal
+      // sat open) gets deleted (I1, audit A-1). Providers whose delete
+      // is itself rev-conditional (Dropbox parent_rev) still get the
+      // atomic server-side check as the last word.
+      let downloaded: { bytes: Uint8Array; rev?: string } | null = null;
+      let freshRev: string | undefined;
+      if (deps.provider.getRev) {
+        freshRev = await deps.provider.getRev(op.path);
+        if (freshRev === undefined) {
+          // Already gone remotely: the delete's end state is reached.
+          delete deps.base.entries[op.path];
+          return true;
+        }
+      } else {
+        try {
+          downloaded = await deps.provider.download(op.path);
+        } catch (err) {
+          if (err instanceof ProviderError && err.code === "not-found") {
+            delete deps.base.entries[op.path];
+            return true;
+          }
+          throw err;
+        }
+        freshRev = downloaded.rev;
+      }
+      if (
+        op.expectRev !== undefined &&
+        freshRev !== undefined &&
+        freshRev !== op.expectRev
+      ) {
+        return false; // changed since planning: replan, changed side wins
+      }
+      if (!deps.provider.capabilities.trash) {
+        // The provider cannot undo this delete, so keep a safety copy of
+        // the remote body in the version store first (I1). The body
+        // must be the version just rev-checked: if the download reports
+        // a different rev, the file moved again — replan instead.
+        const got = downloaded ?? (await deps.provider.download(op.path));
+        if (
+          got.rev !== undefined &&
+          freshRev !== undefined &&
+          got.rev !== freshRev
+        ) {
+          return false;
+        }
+        const bytes = await deps.transform.decode(got.bytes);
+        await deps.versions.save(op.path, "remote", bytes);
+      }
+      await deps.provider.delete(op.path, op.expectRev);
+      delete deps.base.entries[op.path];
+      return true;
+    }
+    case "drop-base": {
+      delete deps.base.entries[op.path];
+      return true;
+    }
+    case "converge": {
+      if (!t.local || !t.remote) return false;
+      const bytes = await deps.local.read(op.path);
+      // The cached body must be exactly the content the base hash names:
+      // if the user typed since planning, skip instead of poisoning the
+      // merge base (review H3).
+      if (!bytes || (await sha256Hex(bytes)) !== t.local.hash) return false;
+      await recordBase(deps, op.path, t.local.hash, t.remote.rev, t.local.size, t.local, bytes);
+      return true;
+    }
+    case "conflict":
+      return resolveConflict(op, t, deps);
+    case "merge":
+      return merge(op, t, deps);
+  }
+}
+
+async function upload(
+  op: Operation,
+  t: FileTriplet,
+  deps: ExecutorDeps,
+  expect: { mode: "create" } | { mode: "match"; rev?: string },
+): Promise<boolean> {
+  const bytes = await deps.local.read(op.path);
+  if (!bytes || !t.local) return false;
+  // I3-style re-verification: upload only what the planner saw.
+  if ((await sha256Hex(bytes)) !== t.local.hash) return false;
+  const stored = await deps.transform.encode(bytes);
+  const result = await deps.provider.upload(op.path, stored, expect);
+  await recordBase(deps, op.path, t.local.hash, result.rev, bytes.byteLength, t.local, bytes);
+  return true;
+}
+
+async function download(op: Operation, t: FileTriplet, deps: ExecutorDeps): Promise<boolean> {
+  // I3: never overwrite local content that changed since planning.
+  if (!(await localStillAsPlanned(op.path, t, deps))) return false;
+  const got = await deps.provider.download(op.path);
+  const bytes = await deps.transform.decode(got.bytes);
+  const hash = await sha256Hex(bytes);
+  // The remote may have moved past the plan (rev/hash changed): do not
+  // write a version the planner never saw; the next plan will handle it.
+  if (t.remote && hash !== t.remote.hash) return false;
+  // Re-verify immediately before writing: the download took network time,
+  // during which the user may have typed (review H4, TOCTOU).
+  if (!(await localStillAsPlanned(op.path, t, deps))) return false;
+  await deps.local.write(op.path, bytes);
+  await recordBase(deps, op.path, hash, got.rev, bytes.byteLength, null, bytes);
+  return true;
+}
+
+/** True when the local file is still exactly what the planner saw. */
+async function localStillAsPlanned(
+  path: string,
+  t: FileTriplet,
+  deps: ExecutorDeps,
+): Promise<boolean> {
+  const current = await deps.local.read(path);
+  if (t.local) {
+    return current !== null && (await sha256Hex(current)) === t.local.hash;
+  }
+  return current === null;
+}
+
+async function deleteLocal(op: Operation, t: FileTriplet, deps: ExecutorDeps): Promise<boolean> {
+  // The planner only plans this when local == base. Re-verify (I3): if the
+  // user typed something since, keep the file and let the next plan decide.
+  const current = await deps.local.read(op.path);
+  if (!current) {
+    delete deps.base.entries[op.path];
+    return true;
+  }
+  if (!t.base || (await sha256Hex(current)) !== t.base.hash) return false;
+  await deps.local.trash(op.path);
+  delete deps.base.entries[op.path];
+  return true;
+}
+
+async function resolveConflict(
+  op: { path: string; expectRev?: string },
+  t: FileTriplet,
+  deps: ExecutorDeps,
+): Promise<boolean> {
+  const localBytes = await deps.local.read(op.path);
+  if (!localBytes || !t.local) return false;
+  if ((await sha256Hex(localBytes)) !== t.local.hash) return false;
+
+  const got = await deps.provider.download(op.path);
+  const remoteBytes = await deps.transform.decode(got.bytes);
+
+  // The local file may have changed during the download; if so, stop and
+  // let the next plan work from the fresh state.
+  const localNow = await deps.local.read(op.path);
+  if (!localNow || (await sha256Hex(localNow)) !== t.local.hash) return false;
+
+  // Preserve the remote body as a conflict copy first (I1), then let the
+  // local file stay canonical with a rev-checked upload (I2). The copy
+  // name is made unique so an earlier conflict copy is never overwritten
+  // (review H2); an existing copy with identical content is reused instead
+  // of piling up duplicates after a failed attempt (review N20).
+  const copyPath = await uniqueConflictPath(op.path, deps, remoteBytes);
+  const existingCopy = await deps.local.read(copyPath);
+  let preservedInStore = false;
+  if (existingCopy === null) {
+    await deps.local.write(copyPath, remoteBytes);
+  } else if ((await sha256Hex(existingCopy)) !== (await sha256Hex(remoteBytes))) {
+    // Every candidate name is taken by different content: keep the
+    // remote body in the version store instead of losing it (I1,
+    // audit A-9). If this save throws, the op fails before the upload
+    // and the remote stays untouched. The copy then lives under the
+    // version store's retention, like pre-merge versions (PLAN 9.2).
+    await deps.versions.save(op.path, "remote", remoteBytes);
+    preservedInStore = true;
+    deps.logger.warn(
+      `conflict copy names exhausted for ${op.path}; remote version kept in the version store`,
+    );
+  }
+  const stored = await deps.transform.encode(localBytes);
+  const result = await deps.provider.upload(op.path, stored, {
+    mode: "match",
+    rev: op.expectRev,
+  });
+  await recordBase(deps, op.path, t.local.hash, result.rev, localBytes.byteLength, t.local, localBytes);
+  deps.logger.info(
+    preservedInStore
+      ? `conflict kept both versions: ${op.path} (remote saved to the version store)`
+      : `conflict kept both versions: ${op.path} (remote saved as ${copyPath})`,
+  );
+  return true;
+}
+
+async function uniqueConflictPath(
+  path: string,
+  deps: ExecutorDeps,
+  content: Uint8Array,
+): Promise<string> {
+  const base = conflictCopyPath(path, deps.now(), deps.deviceName);
+  const contentHash = await sha256Hex(content);
+  const candidates = [base];
+  for (let n = 2; n < 1000; n++) candidates.push(numberedVariant(base, n));
+  for (const candidate of candidates) {
+    const existing = await deps.local.read(candidate);
+    if (existing === null) return candidate;
+    if ((await sha256Hex(existing)) === contentHash) return candidate;
+  }
+  return numberedVariant(base, 1000);
+}
+
+async function merge(
+  op: { path: string; expectRev?: string },
+  t: FileTriplet,
+  deps: ExecutorDeps,
+): Promise<boolean> {
+  const baseEntry = deps.base.entries[op.path];
+  if (!baseEntry?.cachedBody) return resolveConflict(op, t, deps);
+
+  const localBytes = await deps.local.read(op.path);
+  if (!localBytes || !t.local) return false;
+  if ((await sha256Hex(localBytes)) !== t.local.hash) return false;
+
+  const got = await deps.provider.download(op.path);
+  const remoteBytes = await deps.transform.decode(got.bytes);
+
+  // Decode strictly: a lossy decode would corrupt non-UTF-8 content on
+  // both sides. BOM is remembered and restored on the merged output.
+  let outcome;
+  let bom = false;
+  try {
+    // The merged result replaces the local file, so the local side's BOM
+    // decides: if the user removed the BOM locally it stays removed.
+    bom = hasBom(localBytes);
+    outcome = deps.mergeText(
+      decodeUtf8Strict(stripBom(baseEntry.cachedBody)),
+      decodeUtf8Strict(stripBom(localBytes)),
+      decodeUtf8Strict(stripBom(remoteBytes)),
+    );
+  } catch {
+    return resolveConflict(op, t, deps);
+  }
+  if (!outcome.clean) return resolveConflict(op, t, deps);
+
+  // Keep both pre-merge versions before anything is overwritten (PLAN 9.2).
+  await deps.versions.save(op.path, "local", localBytes);
+  await deps.versions.save(op.path, "remote", remoteBytes);
+
+  // The user may have typed during the download/merge; never overwrite
+  // keystrokes that exist nowhere else (review H4, I1/I3).
+  if (!(await localStillAsPlanned(op.path, t, deps))) return false;
+
+  const mergedBody = utf8(outcome.text);
+  const mergedBytes = bom ? withBom(mergedBody) : mergedBody;
+  await deps.local.write(op.path, mergedBytes);
+  const stored = await deps.transform.encode(mergedBytes);
+  const result = await deps.provider.upload(op.path, stored, {
+    mode: "match",
+    rev: op.expectRev,
+  });
+  const hash = await sha256Hex(mergedBytes);
+  await recordBase(deps, op.path, hash, result.rev, mergedBytes.byteLength, null, mergedBytes);
+  deps.logger.info(`auto-merged: ${op.path}`);
+  return true;
+}
+
+async function recordBase(
+  deps: ExecutorDeps,
+  path: string,
+  hash: string,
+  rev: string | undefined,
+  size: number,
+  _localSnapshot: FileTriplet["local"],
+  bodyForCache?: Uint8Array,
+): Promise<void> {
+  const cacheable =
+    bodyForCache && isMarkdownFile(path) && bodyForCache.byteLength <= deps.mergeBaseCacheLimit
+      ? new Uint8Array(bodyForCache)
+      : undefined;
+  // Only record an mtime that provably belongs to the recorded hash: stat
+  // the file, then re-read it and confirm the content still hashes to the
+  // value being stored. A same-size edit made during the operation would
+  // otherwise pair the new mtime with the old hash and hide the edit from
+  // every later scan (review N4).
+  let mtime: number | undefined;
+  const stat = deps.localStat ? await deps.localStat(path) : null;
+  if (stat?.mtime !== undefined && stat.size === size) {
+    const current = await deps.local.read(path);
+    if (current && (await sha256Hex(current)) === hash) mtime = stat.mtime;
+  }
+  deps.base.entries[path] = {
+    hash,
+    rev,
+    size,
+    mtime,
+    cachedBody: cacheable,
+    encrypted: deps.transform.enabled || undefined,
+  };
+}
