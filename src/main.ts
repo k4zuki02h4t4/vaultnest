@@ -8,6 +8,7 @@ import {
   TextFileView,
   TFile,
   WorkspaceLeaf,
+  type SettingDefinitionItem,
 } from "obsidian";
 import { normalizePath, pathKey } from "./engine/paths";
 import { obsidianHttp } from "./app/http-adapter";
@@ -336,7 +337,7 @@ export default class VaultNestPlugin extends Plugin {
       await this.rebuildService();
       this.kickSync("connected");
       // Flip the settings button from Connect to Disconnect right away.
-      this.settingTab?.display();
+      this.settingTab?.update();
     } catch {
       new Notice(t(this.locale, "notice.authFailed"));
       this.logger.warn("Dropbox authorization failed");
@@ -570,13 +571,23 @@ export default class VaultNestPlugin extends Plugin {
             try {
               saves.push(leaf.view.save());
             } catch (err) {
-              saves.push(Promise.reject(err));
+              saves.push(
+                Promise.reject(
+                  err instanceof Error ? err : new Error(String(err)),
+                ),
+              );
             }
           } else if (!READONLY_VIEW_TYPES.has(leaf.view.getViewType())) {
             blockedViewType = leaf.view.getViewType();
           }
         }
-        if (blockedViewType !== null) return refuse(`view:${blockedViewType}`);
+        if (blockedViewType !== null) {
+          // Drain the saves already started before refusing, so a
+          // rejected save is observed here instead of surfacing as an
+          // unhandled rejection.
+          await Promise.allSettled(saves);
+          return refuse(`view:${blockedViewType}`);
+        }
         // Wait for every save even when one fails, and treat any
         // failure as "not flushed" (review SEN-16).
         const results = await Promise.allSettled(saves);
@@ -682,10 +693,10 @@ export default class VaultNestPlugin extends Plugin {
     // every failed attempt, so an open tab is not rebuilt repeatedly.
     if (status === "auth-required" && !this.authBroken) {
       this.authBroken = true;
-      this.settingTab?.display();
+      this.settingTab?.update();
     } else if (status === "idle" && this.authBroken) {
       this.authBroken = false;
-      this.settingTab?.display();
+      this.settingTab?.update();
     }
   }
 
@@ -735,7 +746,8 @@ class ConfirmModal extends Modal {
       .addButton((b) =>
         b
           .setButtonText(t(detectLocale(), "modal.continue"))
-          .setWarning()
+          .setDestructive()
+          .setCta()
           .onClick(() => {
             this.decided = true;
             this.onDecision(true);
@@ -754,155 +766,174 @@ class VaultNestSettingTab extends PluginSettingTab {
     super(plugin.app, plugin);
   }
 
-  override display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-    const locale = detectLocale();
+  // The toggle definitions below bind to these keys. Reads and writes
+  // go through the plugin's settings object and its save path, exactly
+  // as the hand-built toggles did before the declarative API.
+  override getControlValue(key: string): unknown {
     const s = this.plugin.settings;
+    switch (key) {
+      case "autoSync":
+        return s.autoSync;
+      case "pausedOnThisDevice":
+        return s.pausedOnThisDevice;
+      case "debugLog":
+        return s.debugLog;
+      default:
+        return undefined;
+    }
+  }
 
-    // One button for the connection, showing the action for the current
-    // state (token stored, and authorization not known to be broken).
-    // The state resolves asynchronously, so the row is filled in after.
-    const connectionSetting = new Setting(containerEl).setName(
-      t(locale, "settings.connection"),
-    );
-    const renderConnectionButton = (connected: boolean): void => {
-      if (connected) {
-        connectionSetting.addButton((b) =>
-          b.setButtonText(t(locale, "settings.disconnect")).onClick(async () => {
-            b.setDisabled(true);
-            await this.plugin.disconnect();
-            this.display();
-          }),
-        );
-      } else {
-        connectionSetting.addButton((b) =>
-          b.setButtonText(t(locale, "settings.connect")).onClick(async () => {
-            await this.plugin.beginConnection();
-          }),
-        );
-      }
-    };
-    // If the token store cannot be read, fall back to Connect so the
-    // row is never left without a button.
-    void this.plugin
-      .showsDisconnectAction()
-      .then(renderConnectionButton)
-      .catch(() => renderConnectionButton(false));
+  override async setControlValue(key: string, value: unknown): Promise<void> {
+    if (typeof value !== "boolean") return;
+    const s = this.plugin.settings;
+    if (key === "autoSync") s.autoSync = value;
+    else if (key === "pausedOnThisDevice") s.pausedOnThisDevice = value;
+    else if (key === "debugLog") s.debugLog = value;
+    else return;
+    await this.plugin.saveSettings();
+  }
 
-    new Setting(containerEl)
-      .setName(t(locale, "settings.autoSync"))
-      .addToggle((toggle) =>
-        toggle.setValue(s.autoSync).onChange(async (value) => {
-          this.plugin.settings.autoSync = value;
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName(t(locale, "settings.paused"))
-      .setDesc(t(locale, "settings.paused.desc"))
-      .addToggle((toggle) =>
-        toggle.setValue(s.pausedOnThisDevice).onChange(async (value) => {
-          this.plugin.settings.pausedOnThisDevice = value;
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName(t(locale, "settings.debugLog"))
-      .setDesc(t(locale, "settings.debugLog.desc"))
-      .addToggle((toggle) =>
-        toggle.setValue(s.debugLog).onChange(async (value) => {
-          this.plugin.settings.debugLog = value;
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName(t(locale, "settings.resetLink"))
-      .setDesc(t(locale, "settings.resetLink.desc"))
-      .addButton((b) =>
-        b.setButtonText(t(locale, "settings.resetLink.button")).onClick(async () => {
-          if (!this.plugin.syncService) {
-            new Notice(t(locale, "notice.notConnected"));
-            return;
-          }
-          if (this.plugin.syncService.isResolving()) {
-            new Notice(t(locale, "notice.busy"));
-            return;
-          }
-          try {
-            const ok = await this.plugin.syncService.resetLink();
-            new Notice(
-              t(locale, ok ? "notice.linkReset" : "notice.resolutionRefused"),
-              8000,
-            );
-          } catch {
-            new Notice(t(locale, "notice.resolutionFailed"), 8000);
-          }
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName(t(locale, "settings.trustLocal"))
-      .setDesc(t(locale, "settings.trustLocal.desc"))
-      .addButton((b) =>
-        b
-          .setButtonText(t(locale, "settings.trustLocal.button"))
-          .onClick(() => {
-            if (!this.plugin.syncService) {
-              new Notice(t(locale, "notice.notConnected"));
-              return;
+  override getSettingDefinitions(): SettingDefinitionItem[] {
+    const locale = detectLocale();
+    return [
+      {
+        name: t(locale, "settings.connection"),
+        render: (setting) => {
+          // One button for the connection, showing the action for the
+          // current state (token stored, and authorization not known
+          // to be broken). The state resolves asynchronously, so the
+          // button is filled in after.
+          const renderConnectionButton = (connected: boolean): void => {
+            if (connected) {
+              setting.addButton((b) =>
+                b
+                  .setButtonText(t(locale, "settings.disconnect"))
+                  .onClick(async () => {
+                    b.setDisabled(true);
+                    await this.plugin.disconnect();
+                    this.update();
+                  }),
+              );
+            } else {
+              setting.addButton((b) =>
+                b.setButtonText(t(locale, "settings.connect")).onClick(async () => {
+                  await this.plugin.beginConnection();
+                }),
+              );
             }
-            if (this.plugin.syncService.isResolving()) {
-              new Notice(t(locale, "notice.busy"));
-              return;
-            }
-            new ConfirmModal(
-              this.plugin.app,
-              t(locale, "settings.trustLocal"),
-              t(locale, "settings.trustLocal.confirm"),
-              (ok) => {
-                if (!ok) return;
-                void (async () => {
-                  try {
-                    const done = await this.plugin.syncService?.trustLocalState();
-                    if (done === false) {
-                      new Notice(t(locale, "notice.resolutionRefused"), 8000);
+          };
+          // If the token store cannot be read, fall back to Connect so
+          // the row is never left without a button.
+          void this.plugin
+            .showsDisconnectAction()
+            .then(renderConnectionButton)
+            .catch(() => renderConnectionButton(false));
+        },
+      },
+      {
+        name: t(locale, "settings.autoSync"),
+        control: { type: "toggle", key: "autoSync" },
+      },
+      {
+        name: t(locale, "settings.paused"),
+        desc: t(locale, "settings.paused.desc"),
+        control: { type: "toggle", key: "pausedOnThisDevice" },
+      },
+      {
+        name: t(locale, "settings.debugLog"),
+        desc: t(locale, "settings.debugLog.desc"),
+        control: { type: "toggle", key: "debugLog" },
+      },
+      {
+        name: t(locale, "settings.resetLink"),
+        desc: t(locale, "settings.resetLink.desc"),
+        render: (setting) => {
+          setting.addButton((b) =>
+            b.setButtonText(t(locale, "settings.resetLink.button")).onClick(async () => {
+              if (!this.plugin.syncService) {
+                new Notice(t(locale, "notice.notConnected"));
+                return;
+              }
+              if (this.plugin.syncService.isResolving()) {
+                new Notice(t(locale, "notice.busy"));
+                return;
+              }
+              try {
+                const ok = await this.plugin.syncService.resetLink();
+                new Notice(
+                  t(locale, ok ? "notice.linkReset" : "notice.resolutionRefused"),
+                  8000,
+                );
+              } catch {
+                new Notice(t(locale, "notice.resolutionFailed"), 8000);
+              }
+            }),
+          );
+        },
+      },
+      {
+        name: t(locale, "settings.trustLocal"),
+        desc: t(locale, "settings.trustLocal.desc"),
+        render: (setting) => {
+          setting.addButton((b) =>
+            b.setButtonText(t(locale, "settings.trustLocal.button")).onClick(() => {
+              if (!this.plugin.syncService) {
+                new Notice(t(locale, "notice.notConnected"));
+                return;
+              }
+              if (this.plugin.syncService.isResolving()) {
+                new Notice(t(locale, "notice.busy"));
+                return;
+              }
+              new ConfirmModal(
+                this.plugin.app,
+                t(locale, "settings.trustLocal"),
+                t(locale, "settings.trustLocal.confirm"),
+                (ok) => {
+                  if (!ok) return;
+                  void (async () => {
+                    try {
+                      const done = await this.plugin.syncService?.trustLocalState();
+                      if (done === false) {
+                        new Notice(t(locale, "notice.resolutionRefused"), 8000);
+                      }
+                    } catch {
+                      new Notice(t(locale, "notice.resolutionFailed"), 8000);
                     }
-                  } catch {
-                    new Notice(t(locale, "notice.resolutionFailed"), 8000);
-                  }
-                })();
-              },
-            ).open();
-          }),
-      );
-
-    new Setting(containerEl)
-      .setName(t(locale, "settings.repairMarker"))
-      .setDesc(t(locale, "settings.repairMarker.desc"))
-      .addButton((b) =>
-        b.setButtonText(t(locale, "settings.repairMarker.button")).onClick(async () => {
-          if (!this.plugin.syncService) {
-            new Notice(t(locale, "notice.notConnected"));
-            return;
-          }
-          if (this.plugin.syncService.isResolving()) {
-            new Notice(t(locale, "notice.busy"));
-            return;
-          }
-          try {
-            const ok = await this.plugin.syncService.repairMarker();
-            new Notice(
-              t(locale, ok ? "notice.markerRepaired" : "notice.resolutionRefused"),
-              8000,
-            );
-          } catch {
-            new Notice(t(locale, "notice.resolutionFailed"), 8000);
-          }
-        }),
-      );
+                  })();
+                },
+              ).open();
+            }),
+          );
+        },
+      },
+      {
+        name: t(locale, "settings.repairMarker"),
+        desc: t(locale, "settings.repairMarker.desc"),
+        render: (setting) => {
+          setting.addButton((b) =>
+            b.setButtonText(t(locale, "settings.repairMarker.button")).onClick(async () => {
+              if (!this.plugin.syncService) {
+                new Notice(t(locale, "notice.notConnected"));
+                return;
+              }
+              if (this.plugin.syncService.isResolving()) {
+                new Notice(t(locale, "notice.busy"));
+                return;
+              }
+              try {
+                const ok = await this.plugin.syncService.repairMarker();
+                new Notice(
+                  t(locale, ok ? "notice.markerRepaired" : "notice.resolutionRefused"),
+                  8000,
+                );
+              } catch {
+                new Notice(t(locale, "notice.resolutionFailed"), 8000);
+              }
+            }),
+          );
+        },
+      },
+    ];
   }
 }

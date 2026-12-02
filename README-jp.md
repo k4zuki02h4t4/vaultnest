@@ -11,7 +11,7 @@ Vault Nest は、Obsidian の vault を Dropbox と同期するコミュニテ�
 
 編集すると自動で同期します。複数の端末で同じファイルを編集した場合は、重なる部分がなければ自動でマージし、まとめられない場合はどちらも消さず、競合コピーとして残します。一度に大量のファイルが消えるような同期では、実行前に確認を求めます。安全のため、同期そのものを止めることもあります。大切なノートを失わないことを、いちばん大事にしています。
 
-> **開発中のソフトウェアです（バージョン 0.3.3）**
+> **開発中のソフトウェアです（バージョン 0.3.4）**
 > まだコミュニティプラグインの一覧には掲載されていません。試す場合は、必ず vault のバックアップを取ってから使ってください。
 
 ## 特徴
@@ -36,7 +36,7 @@ Vault Nest は、Obsidian の vault を Dropbox と同期するコミュニテ�
 
 現在は手動インストールのみです。
 
-1. [最新のリリース](https://github.com/k4zuki02h4t4/vaultnest/releases/latest)から `main.js` と `manifest.json` をダウンロードします（アーカイブファイルにも両方が入っています）
+1. [最新のリリース](https://github.com/k4zuki02h4t4/vaultnest/releases/latest)から `main.js` と `manifest.json` をダウンロードします
 2. vault の `.obsidian/plugins/vaultnest/` フォルダを作り、`main.js` と `manifest.json` を置きます
 3. Obsidian の「設定 > コミュニティプラグイン」で Vault Nest を有効にします
 

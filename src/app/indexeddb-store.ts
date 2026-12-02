@@ -4,6 +4,17 @@ const META_STORE = "meta";
 const ENTRY_STORE = "entries";
 const META_KEY = "base";
 
+/**
+ * IndexedDB reports failures as DOMException, which is not an Error
+ * instance. Wrap it (kept as the cause) so every rejection from this
+ * store is an Error, as callers and linters expect.
+ */
+function asError(error: DOMException | null, message: string): Error {
+  return error
+    ? new Error(`${message}: ${error.name}: ${error.message}`, { cause: error })
+    : new Error(message);
+}
+
 interface BaseMeta {
   formatVersion: 1;
   vaultId: string | null;
@@ -106,10 +117,10 @@ export class IndexedDbBaseStore implements BaseStore {
         for (const [path, entry] of changed) entryStore.put(entry, path);
         for (const path of removed) entryStore.delete(path);
         tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+        tx.onerror = () => reject(asError(tx.error, "IndexedDB transaction failed"));
         // A commit-time abort (e.g. quota) fires abort, not error; without
         // this the promise never settles and sync wedges (review NM2).
-        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+        tx.onabort = () => reject(asError(tx.error, "IndexedDB transaction aborted"));
       });
       for (const [path, entry] of changed) prev.set(path, entry);
       for (const path of removed) prev.delete(path);
@@ -140,8 +151,8 @@ export class IndexedDbBaseStore implements BaseStore {
           tx.objectStore(META_STORE).clear();
           tx.objectStore(ENTRY_STORE).clear();
           tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error);
-          tx.onabort = () => reject(tx.error ?? new Error("aborted"));
+          tx.onerror = () => reject(asError(tx.error, "IndexedDB transaction failed"));
+          tx.onabort = () => reject(asError(tx.error, "IndexedDB transaction aborted"));
         });
         this.savedEntries = new Map();
       } catch {
@@ -162,8 +173,8 @@ export class IndexedDbBaseStore implements BaseStore {
         tx.objectStore(META_STORE).clear();
         tx.objectStore(ENTRY_STORE).clear();
         tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+        tx.onerror = () => reject(asError(tx.error, "IndexedDB transaction failed"));
+        tx.onabort = () => reject(asError(tx.error, "IndexedDB transaction aborted"));
       });
     } catch {
       this.enterMemoryFallback();
@@ -174,7 +185,7 @@ export class IndexedDbBaseStore implements BaseStore {
     return new Promise((resolve, reject) => {
       const req = db.transaction(store, "readonly").objectStore(store).get(key);
       req.onsuccess = () => resolve(req.result as T | undefined);
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(asError(req.error, "IndexedDB read failed"));
     });
   }
 
@@ -202,11 +213,11 @@ export class IndexedDbBaseStore implements BaseStore {
         done();
       };
       valsReq.onsuccess = () => {
-        vals = valsReq.result;
+        vals = valsReq.result as unknown[];
         done();
       };
-      keysReq.onerror = () => reject(keysReq.error);
-      valsReq.onerror = () => reject(valsReq.error);
+      keysReq.onerror = () => reject(asError(keysReq.error, "IndexedDB read failed"));
+      valsReq.onerror = () => reject(asError(valsReq.error, "IndexedDB read failed"));
     });
   }
 
@@ -228,7 +239,7 @@ export class IndexedDbBaseStore implements BaseStore {
         };
         req.onerror = () => {
           this.dbPromise = null;
-          reject(req.error);
+          reject(asError(req.error, "Failed to open the IndexedDB database"));
         };
       });
     }

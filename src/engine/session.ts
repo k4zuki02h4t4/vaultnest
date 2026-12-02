@@ -80,7 +80,12 @@ export async function buildTriplets(deps: TripletBuildDeps): Promise<FileTriplet
     // stale duplicates from the working base so they cannot resurrect
     // deleted files or poison later merges (review N5).
     const localPath = localByKey.get(key)?.path;
-    const winner = group.find((g) => g.path === localPath) ?? (group[0] as (typeof group)[number]);
+    const first = group[0];
+    // Groups are created by pushing, so a group is never empty. Fail
+    // loudly rather than silently drop the key's base entries if that
+    // invariant is ever broken.
+    if (!first) throw new Error(`empty base group for key ${key}`);
+    const winner = group.find((g) => g.path === localPath) ?? first;
     baseByKey.set(key, { path: winner.path, entry: winner.entry });
     if (group.length > 1) {
       for (const g of group) {

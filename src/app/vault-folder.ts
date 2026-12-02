@@ -26,8 +26,14 @@ export function vaultFolderName(rawName: string): string | null {
   if (name !== name.trim()) return null;
   // Path separators would nest or escape the folder; control characters
   // and the Windows-hostile set cannot round-trip through Dropbox on
-  // every platform a vault may be opened on.
-  if (/[\u0000-\u001f\u007f/\\:*?"<>|]/.test(name)) return null;
+  // every platform a vault may be opened on. Control characters are
+  // matched by code point, not a regex range, to keep the pattern free
+  // of literal control characters.
+  const hasControlChar = [...name].some((ch) => {
+    const cp = ch.codePointAt(0) ?? 0;
+    return cp < 0x20 || cp === 0x7f;
+  });
+  if (hasControlChar || /[/\\:*?"<>|]/.test(name)) return null;
   // A trailing dot is stripped by Windows and some sync tools, which
   // would make the folder's name depend on the platform viewing it.
   if (name.endsWith(".")) return null;

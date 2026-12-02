@@ -1,7 +1,9 @@
 name: Release
 
 # Push a version tag (e.g. 0.1.0 or v0.1.0) to build the plugin and
-# publish a GitHub release with the installable archive attached.
+# publish a GitHub release with main.js and manifest.json attached —
+# the only assets Obsidian downloads. The assets are attested so
+# users can verify they were built from this repository.
 on:
   push:
     tags:
@@ -10,6 +12,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -69,13 +73,12 @@ jobs:
       - name: Build the plugin
         run: npm run build
 
-      - name: Package the release archive
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          mkdir vaultnest
-          cp main.js manifest.json vaultnest/
-          zip -r "vaultnest-${VERSION}.zip" vaultnest
+      - name: Generate artifact attestation
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            main.js
+            manifest.json
 
       - name: Create or update the GitHub release
         env:
@@ -97,7 +100,7 @@ jobs:
             # Re-run for a tag that already has a release (e.g. the tag
             # was moved): replace the assets instead of failing.
             gh release upload "$GITHUB_REF_NAME" \
-              "vaultnest-${VERSION}.zip" main.js manifest.json --clobber
+              main.js manifest.json --clobber
             if [ -f "$notes_file" ]; then
               gh release edit "$GITHUB_REF_NAME" --title "Vault Nest $VERSION" \
                 --notes-file "$notes_file"
@@ -109,7 +112,6 @@ jobs:
               --title "Vault Nest $VERSION" \
               --notes-file "$notes_file" \
               $prerelease \
-              "vaultnest-${VERSION}.zip" \
               main.js \
               manifest.json
           else
@@ -117,7 +119,6 @@ jobs:
               --title "Vault Nest $VERSION" \
               --generate-notes \
               $prerelease \
-              "vaultnest-${VERSION}.zip" \
               main.js \
               manifest.json
           fi
