@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>プライバシーポリシー — Vault Nest</title>
+<meta name="description" content="Obsidian 用プラグイン Vault Nest のプライバシーポリシーです。開発者は、このプラグインを通じて利用者の個人情報を取得しません。どの情報がどこに保存されるか、利用をやめる方法、お問い合わせ先を説明します。">
+<link rel="canonical" href="https://k4zuki02h4t4.github.io/vaultnest/privacy-policy.html">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f5ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141815" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5c4f'/%3E%3Cpath d='M7 15c0 6 4 10 9 10s9-4 9-10' fill='none' stroke='%23f7f5ef' stroke-width='2.5' stroke-linecap='round'/%3E%3Cpath d='M10 16c1.5 3 3.5 4.5 6 4.5s4.5-1.5 6-4.5' fill='none' stroke='%23f7f5ef' stroke-width='2' stroke-linecap='round'/%3E%3Crect x='12' y='6' width='8' height='9' rx='1.5' fill='%23f7f5ef'/%3E%3C/svg%3E">
+<style>
+/* ===== Shared visual system (same block in privacy-policy.html) ===== */
+:root {
+  --bg: #f7f5ef;
+  --surface: #ffffff;
+  --surface-2: #eeebe2;
+  --text: #1f2421;
+  --muted: #4b524d;
+  --line: #d6d2c6;
+  --accent: #1d5c4f;
+  --accent-strong: #154438;
+  --on-accent: #ffffff;
+  --note-bg: #fbf1dc;
+  --note-line: #a8691a;
+
+  --s1: 0.25rem; --s2: 0.5rem; --s3: 0.75rem; --s4: 1rem;
+  --s5: 1.5rem;  --s6: 2rem;   --s7: 3rem;    --s8: 4.5rem;
+
+  --fs-sm: 0.875rem;
+  --fs-base: 1rem;
+  --fs-md: 1.125rem;
+  --fs-lg: clamp(1.25rem, 1.1rem + 0.6vw, 1.5rem);
+  --fs-xl: clamp(1.5rem, 1.25rem + 1vw, 2rem);
+  --fs-2xl: clamp(2rem, 1.5rem + 2.2vw, 3rem);
+
+  --radius: 10px;
+  --measure: 42rem;
+  --wide: 68rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141815;
+    --surface: #1c211e;
+    --surface-2: #232925;
+    --text: #e8ebe7;
+    --muted: #b4bbb5;
+    --line: #38403a;
+    --accent: #84cbb6;
+    --accent-strong: #a6dccb;
+    --on-accent: #0f1a16;
+    --note-bg: #2b2416;
+    --note-line: #d9a24f;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
+  font-size: var(--fs-base);
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  line-break: strict;
+}
+h1, h2, h3 { line-height: 1.35; margin: 0 0 var(--s4); font-weight: 700; }
+h1 { font-size: var(--fs-2xl); letter-spacing: 0.01em; }
+h2 { font-size: var(--fs-xl); }
+h3 { font-size: var(--fs-md); }
+p, ul, ol, dl, table { margin: 0 0 var(--s4); }
+ul, ol { padding-left: 1.5em; }
+li + li { margin-top: var(--s2); }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  background: var(--surface-2);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+}
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+a:hover { color: var(--accent-strong); text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+
+.skip-link {
+  position: absolute; left: var(--s4); top: -100px;
+  background: var(--accent); color: var(--on-accent);
+  padding: var(--s2) var(--s4); border-radius: var(--radius); z-index: 10;
+}
+.skip-link:focus { top: var(--s4); }
+
+.container { width: 100%; max-width: var(--wide); margin: 0 auto; padding: 0 var(--s4); }
+@media (min-width: 40rem) { .container { padding: 0 var(--s5); } }
+.prose { max-width: var(--measure); }
+
+/* Header */
+.site-header { border-bottom: 1px solid var(--line); }
+.site-header .container {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--s2) var(--s5); padding-top: var(--s3); padding-bottom: var(--s3);
+}
+.brand {
+  display: inline-flex; align-items: center; gap: var(--s2);
+  color: var(--text); text-decoration: none; font-weight: 700; font-size: var(--fs-md);
+}
+.brand:hover { color: var(--text); }
+.brand svg { width: 32px; height: 32px; flex: none; }
+.site-nav ul { display: flex; flex-wrap: wrap; gap: 0 var(--s4); list-style: none; margin: 0; padding: 0; }
+.site-nav li + li { margin-top: 0; }
+.site-nav a {
+  display: inline-block; padding: var(--s2) 0; min-height: 44px; line-height: 28px;
+  color: var(--muted); text-decoration: none; font-size: var(--fs-sm);
+}
+.site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--accent); text-decoration: underline; }
+
+/* Sections */
+main { display: block; }
+.section { padding: var(--s7) 0; border-bottom: 1px solid var(--line); }
+.section:last-child { border-bottom: 0; }
+.section-lead { color: var(--muted); max-width: var(--measure); }
+.h-small { font-size: var(--fs-md); }
+.eyebrow { color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--s2); }
+
+/* Hero */
+.hero { padding: var(--s7) 0 var(--s7); }
+@media (min-width: 48rem) { .hero { padding: var(--s8) 0; } }
+.hero .lead { font-size: var(--fs-md); max-width: var(--measure); }
+.hero .en { color: var(--muted); font-size: var(--fs-sm); font-style: italic; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--s3); margin: var(--s5) 0 0; }
+.button {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: var(--s2) var(--s5);
+  border-radius: var(--radius); border: 2px solid var(--accent);
+  font-weight: 700; text-decoration: none;
+}
+.button-primary { background: var(--accent); color: var(--on-accent); }
+.button-primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
+.button-secondary { background: transparent; color: var(--accent); }
+.button-secondary:hover { background: var(--surface-2); }
+
+/* Callout */
+.note {
+  background: var(--note-bg); border-left: 4px solid var(--note-line);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: var(--s4) var(--s5); margin: var(--s5) 0; max-width: var(--measure);
+}
+.note > :last-child { margin-bottom: 0; }
+.note-title { font-weight: 700; margin-bottom: var(--s2); }
+.summary {
+  background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: var(--s4) var(--s5); margin: var(--s5) 0; max-width: var(--measure);
+}
+.summary > :last-child { margin-bottom: 0; }
+
+/* Cards */
+.grid { display: grid; gap: var(--s4); grid-template-columns: 1fr; list-style: none; padding: 0; margin: var(--s5) 0 0; }
+.grid > li + li { margin-top: 0; }
+@media (min-width: 40rem) { .grid { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 64rem) { .grid-3 { grid-template-columns: repeat(3, 1fr); } }
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: var(--s5);
+}
+.card h3 { margin-bottom: var(--s2); }
+.card p { margin: 0; color: var(--muted); }
+
+/* Steps */
+.steps { counter-reset: step; list-style: none; padding: 0; max-width: var(--measure); }
+.steps > li { counter-increment: step; position: relative; padding-left: 2.75rem; }
+.steps > li + li { margin-top: var(--s3); }
+.steps > li::before {
+  content: counter(step); position: absolute; left: 0; top: 0.15em;
+  width: 1.9rem; height: 1.9rem; border-radius: 50%;
+  background: var(--accent); color: var(--on-accent);
+  font-weight: 700; font-size: var(--fs-sm); line-height: 1.9rem; text-align: center;
+}
+.subsection { margin-top: var(--s6); }
+.subsection:first-of-type { margin-top: var(--s5); }
+
+/* Definition list */
+.defs { max-width: var(--measure); }
+.defs dt { font-weight: 700; }
+.defs dd { margin: 0 0 var(--s4); color: var(--muted); }
+
+/* Table */
+.table-wrap { overflow-x: auto; margin: 0 0 var(--s4); max-width: var(--measure); }
+table { border-collapse: collapse; width: 100%; min-width: 32rem; font-size: var(--fs-sm); margin: 0; }
+caption { text-align: left; font-weight: 700; padding-bottom: var(--s2); font-size: var(--fs-base); }
+th, td { border: 1px solid var(--line); padding: var(--s2) var(--s3); text-align: left; vertical-align: top; }
+thead th { background: var(--surface-2); }
+tbody th { font-weight: 700; background: var(--surface); }
+td { background: var(--surface); }
+
+/* Footer */
+.site-footer { border-top: 1px solid var(--line); padding: var(--s6) 0; color: var(--muted); font-size: var(--fs-sm); }
+.site-footer ul { display: flex; flex-wrap: wrap; gap: 0 var(--s5); list-style: none; padding: 0; margin: 0 0 var(--s3); }
+.site-footer li + li { margin-top: 0; }
+.site-footer a { display: inline-block; min-height: 44px; line-height: 44px; }
+.site-footer p { margin: 0; }
+
+/* Motion: only cheap color changes, and only when the user allows motion */
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+  a, .button { transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease; }
+}
+@media print {
+  .site-nav, .skip-link, .actions { display: none; }
+  .section { padding: var(--s5) 0; }
+  a { color: inherit; }
+}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">本文へ移動</a>
+
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="./" aria-label="Vault Nest トップページ">
+      <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#1d5c4f"/><path d="M7 15c0 6 4 10 9 10s9-4 9-10" fill="none" stroke="#f7f5ef" stroke-width="2.5" stroke-linecap="round"/><path d="M10 16c1.5 3 3.5 4.5 6 4.5s4.5-1.5 6-4.5" fill="none" stroke="#f7f5ef" stroke-width="2" stroke-linecap="round"/><rect x="12" y="6" width="8" height="9" rx="1.5" fill="#f7f5ef"/></svg>
+      <span>Vault Nest</span>
+    </a>
+    <nav class="site-nav" aria-label="サイト内のページ">
+      <ul>
+        <li><a href="./">トップページ</a></li>
+        <li><a href="privacy-policy.html" aria-current="page">プライバシーポリシー</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <article class="section">
+    <div class="container prose">
+      <h1>プライバシーポリシー</h1>
+      <p>このプライバシーポリシー（以下「本ポリシー」）は、Obsidian 用プラグイン「Vault Nest」（以下「本プラグイン」）での情報の取り扱いを定めるものです。本プラグインは、K4zuki（以下「開発者」）が提供します。本ポリシーは、個人情報の保護に関する法律（以下「個人情報保護法」）の考え方に沿って作成しています。</p>
+
+      <div class="summary" role="note" aria-labelledby="summary-title">
+        <h2 id="summary-title" class="h-small">要点</h2>
+        <ul>
+          <li>開発者は、本プラグインを通じて、利用者の個人情報を一切取得しません。</li>
+          <li>本プラグインには、開発者が運営するサーバーがありません。</li>
+          <li>通信するのは、利用者の端末と、利用者自身の Dropbox の間だけです。</li>
+          <li>ノートなどのデータは、利用者の端末と、利用者自身の Dropbox アカウントにだけ保存されます。</li>
+        </ul>
+      </div>
+
+      <nav aria-labelledby="toc-title">
+        <h2 id="toc-title" class="h-small">目次</h2>
+        <ol>
+          <li><a href="#p1">開発者が取得する情報</a></li>
+          <li><a href="#p2">本プラグインが扱う情報と保存場所</a></li>
+          <li><a href="#p3">情報を使う目的</a></li>
+          <li><a href="#p4">通信の範囲</a></li>
+          <li><a href="#p5">第三者への提供</a></li>
+          <li><a href="#p6">外部サービス（Dropbox）について</a></li>
+          <li><a href="#p7">安全のための対策</a></li>
+          <li><a href="#p8">利用をやめる方法とデータの削除</a></li>
+          <li><a href="#p9">個人情報の開示などのご請求について</a></li>
+          <li><a href="#p10">寄付について</a></li>
+          <li><a href="#p11">このウェブサイトについて</a></li>
+          <li><a href="#p12">本ポリシーの変更</a></li>
+          <li><a href="#p13">お問い合わせ</a></li>
+        </ol>
+      </nav>
+
+      <section class="subsection" id="p1" aria-labelledby="p1-title">
+        <h2 id="p1-title">1. 開発者が取得する情報</h2>
+        <p>開発者は、本プラグインを通じて、利用者の個人情報を取得しません。個人情報とは、名前やメールアドレスなど、特定の個人を見分けられる情報のことです。</p>
+        <p>具体的には、本プラグインは次のような情報を開発者に送りません。開発者がこれらを集めるしくみも、本プラグインにはありません。</p>
+        <ul>
+          <li>ノートやファイルの内容</li>
+          <li>アクセス解析やトラッキング（利用者の行動を記録して追いかけること）のための情報</li>
+          <li>利用状況の統計</li>
+          <li>クラッシュレポート（アプリが異常終了したときの記録）</li>
+          <li>アカウントの登録情報（本プラグインには、開発者側のアカウント登録がありません）</li>
+        </ul>
+      </section>
+
+      <section class="subsection" id="p2" aria-labelledby="p2-title">
+        <h2 id="p2-title">2. 本プラグインが扱う情報と保存場所</h2>
+        <p>本プラグインは、同期のために次の情報を扱います。どれも、利用者の端末か、利用者自身の Dropbox アカウントに保存されます。開発者がこれらを見ることはできません。</p>
+        <div class="table-wrap" role="region" aria-labelledby="data-table-caption" tabindex="0">
+          <table>
+            <caption id="data-table-caption">扱う情報と保存場所の一覧</caption>
+            <thead>
+              <tr>
+                <th scope="col">情報</th>
+                <th scope="col">保存場所</th>
+                <th scope="col">開発者が見られるか</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">vault のノートやファイル</th>
+                <td>利用者の端末と、利用者の Dropbox の App Folder（<code>アプリ/VaultNest Obsidian</code>）</td>
+                <td>見られません</td>
+              </tr>
+              <tr>
+                <th scope="row">Dropbox のアクセストークンとリフレッシュトークン</th>
+                <td>利用者の端末の中の、Obsidian の SecretStorage</td>
+                <td>見られません</td>
+              </tr>
+              <tr>
+                <th scope="row">同期の状態</th>
+                <td>利用者の端末</td>
+                <td>見られません</td>
+              </tr>
+              <tr>
+                <th scope="row">本プラグインの設定</th>
+                <td>利用者の端末</td>
+                <td>見られません</td>
+              </tr>
+              <tr>
+                <th scope="row">デバッグログ（オンにした場合だけ）</th>
+                <td>利用者の端末</td>
+                <td>見られません</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>用語の説明：</p>
+        <ul>
+          <li>アクセストークン・リフレッシュトークン：利用者が Dropbox への接続を許可したことを示す、鍵のようなデータです。パスワードそのものではありません。</li>
+          <li>SecretStorage：Obsidian が用意している、秘密にしたいデータを端末の中に保管するための場所です。トークンは vault 内のファイルには書き込みません。</li>
+          <li>デバッグログ：不具合を調べるために、動作の詳しい記録を端末に残す機能です。初期設定はオフです。ログにトークンは含まれず、端末の外に送られることもありません。</li>
+        </ul>
+      </section>
+
+      <section class="subsection" id="p3" aria-labelledby="p3-title">
+        <h2 id="p3-title">3. 情報を使う目的</h2>
+        <p>本プラグインが扱う情報は、利用者の端末の中で、vault と Dropbox を同期するためだけに使います。広告、分析、そのほかの目的には使いません。開発者は情報を受け取らないため、開発者が情報を利用することもありません。</p>
+      </section>
+
+      <section class="subsection" id="p4" aria-labelledby="p4-title">
+        <h2 id="p4-title">4. 通信の範囲</h2>
+        <p>本プラグインが行う通信は、利用者の端末と、利用者自身の Dropbox との間だけです。</p>
+        <ul>
+          <li>Dropbox が公開している Dropbox API（外部のプログラムから Dropbox を操作するための窓口）を使います。</li>
+          <li>通信には HTTPS（通信の内容を暗号化して、途中で読まれたり書き換えられたりするのを防ぐしくみ）を使います。</li>
+          <li>Dropbox の中で本プラグインが使えるのは、App Folder（<code>アプリ/VaultNest Obsidian</code>）だけです。Dropbox 全体へのアクセスは求めません。</li>
+        </ul>
+      </section>
+
+      <section class="subsection" id="p5" aria-labelledby="p5-title">
+        <h2 id="p5-title">5. 第三者への提供</h2>
+        <p>開発者は利用者の個人情報を持っていないため、第三者に提供することはありません。</p>
+        <p>利用者のノートなどのデータが Dropbox に保存されるのは、利用者自身が自分の Dropbox アカウントを使って同期するためです。これは開発者から Dropbox への提供ではありません。</p>
+      </section>
+
+      <section class="subsection" id="p6" aria-labelledby="p6-title">
+        <h2 id="p6-title">6. 外部サービス（Dropbox）について</h2>
+        <p>本プラグインは、利用者自身の Dropbox アカウントにデータを保存します。Dropbox に保存されたデータは、利用者と Dropbox との間の契約と、Dropbox のプライバシーポリシーに従って取り扱われます。開発者は、Dropbox に保存されたデータを見ることも管理することもできません。</p>
+        <p>Dropbox での取り扱いについては、<a href="https://www.dropbox.com/privacy">Dropbox のプライバシーポリシー</a>をご確認ください。</p>
+      </section>
+
+      <section class="subsection" id="p7" aria-labelledby="p7-title">
+        <h2 id="p7-title">7. 安全のための対策</h2>
+        <p>本プラグインは、利用者の情報を守るために、次の対策をとっています。</p>
+        <ul>
+          <li>Dropbox との通信には HTTPS を使います。</li>
+          <li>Dropbox への接続の許可には、ブラウザでの OAuth 2.0（PKCE）を使います。これは、パスワードを渡さずにアクセスを許可するためのしくみです。Dropbox のパスワードが本プラグインに渡ることはありません。</li>
+          <li>トークンは端末の SecretStorage にだけ保存し、vault 内のファイルには書き込みません。</li>
+          <li>Dropbox の中で使う範囲を App Folder だけに限っています。</li>
+          <li>デバッグログにはトークンを含めず、端末の外に送りません。</li>
+          <li>接続を解除すると、Dropbox 側の認可も取り消します。</li>
+        </ul>
+        <div class="note" role="note">
+          <p>本プラグインは、vault の中身を暗号化しません。暗号化の機能はまだ実装していません（将来、オン・オフできる機能として追加する予定です）。Dropbox に保存されたデータの管理は、Dropbox の取り扱いに従います。</p>
+        </div>
+      </section>
+
+      <section class="subsection" id="p8" aria-labelledby="p8-title">
+        <h2 id="p8-title">8. 利用をやめる方法とデータの削除</h2>
+        <p>本プラグインの利用は、いつでもやめられます。必要に応じて、次の操作をしてください。</p>
+        <ol>
+          <li><strong>接続を解除する</strong>：Obsidian の「設定 &gt; Vault Nest」の「Dropbox 接続」から接続を解除します。解除すると、Dropbox 側の認可も取り消されます。</li>
+          <li><strong>Dropbox のデータを削除する</strong>：Dropbox の <code>アプリ/VaultNest Obsidian</code> フォルダを削除します。端末にある vault のファイルは、この操作では消えません。</li>
+          <li><strong>Dropbox の設定から許可を取り消す</strong>：Dropbox のアカウント設定で、連携しているアプリの一覧から本プラグインの許可を取り消すこともできます。</li>
+          <li><strong>本プラグインを無効にする</strong>：Obsidian の「設定 &gt; コミュニティプラグイン」で Vault Nest を無効にするか、削除します。</li>
+        </ol>
+        <p>デバッグログを残したくない場合は、本プラグインの設定でデバッグログをオフにしてください（初期設定はオフです）。</p>
+      </section>
+
+      <section class="subsection" id="p9" aria-labelledby="p9-title">
+        <h2 id="p9-title">9. 個人情報の開示などのご請求について</h2>
+        <p>個人情報保護法では、本人が、自分の個人情報の開示、訂正、利用の停止、削除などを求められることが定められています。</p>
+        <p>開発者は、本プラグインを通じて利用者の個人情報を取得しておらず、保有もしていません。そのため、開発者に開示などを求められても、お渡しできる情報がありません。利用者の情報は、次の場所にあります。</p>
+        <ul>
+          <li>端末にある情報（ノート、トークン、同期の状態、設定、デバッグログ）：利用者自身が、その端末で確認・削除できます。方法は「8. 利用をやめる方法とデータの削除」をご覧ください。</li>
+          <li>Dropbox にある情報：Dropbox の管理のもとにあります。Dropbox のアカウントやプライバシーについてのご請求は、Dropbox に対して行ってください。</li>
+        </ul>
+      </section>
+
+      <section class="subsection" id="p10" aria-labelledby="p10-title">
+        <h2 id="p10-title">10. 寄付について</h2>
+        <p>寄付は、GitHub Sponsors、Ko-fi、Buy Me a Coffee の外部サービスを通じて行われ、それぞれのサービスのプライバシーポリシーに従って取り扱われます。本プラグインが、支払いの情報やメールアドレスを受け取ることはありません。寄付をしてもしなくても、本プラグインの機能に差はありません。</p>
+      </section>
+
+      <section class="subsection" id="p11" aria-labelledby="p11-title">
+        <h2 id="p11-title">11. このウェブサイトについて</h2>
+        <p>本ポリシーは本プラグインについて定めるものです。このウェブサイトは GitHub Pages で公開しています。このウェブサイトには、アクセス解析のしくみやクッキー（閲覧者を見分けるためにブラウザに保存される小さなデータ）を使うしくみは入れていません。ページを表示するための通信は、GitHub の<a href="https://docs.github.com/ja/site-policy/privacy-policies/github-general-privacy-statement">プライバシーに関する声明</a>に従って取り扱われます。</p>
+      </section>
+
+      <section class="subsection" id="p12" aria-labelledby="p12-title">
+        <h2 id="p12-title">12. 本ポリシーの変更</h2>
+        <p>開発者は、本プラグインの機能の変更や法令の変更に合わせて、本ポリシーを変更することがあります。変更した場合は、このページで公開し、改定日を記載します。変更後の本ポリシーは、このページで公開したときから効力を持ちます。</p>
+      </section>
+
+      <section class="subsection" id="p13" aria-labelledby="p13-title">
+        <h2 id="p13-title">13. お問い合わせ</h2>
+        <p>本ポリシーや、本プラグインでの情報の取り扱いについてのお問い合わせは、リポジトリの GitHub Issues で受け付けています。</p>
+        <p><a href="https://github.com/k4zuki02h4t4/vaultnest/issues">GitHub Issues（github.com/k4zuki02h4t4/vaultnest/issues）</a></p>
+        <p>GitHub Issues に書いた内容は、誰でも見られる状態で公開されます。名前、メールアドレス、ノートの内容、トークンなど、公開したくない情報は書き込まないでください。</p>
+      </section>
+
+      <section class="subsection" aria-labelledby="dates-title">
+        <h2 id="dates-title">制定日</h2>
+        <p><time datetime="2026-12-02">2026年12月2日</time> 制定</p>
+      </section>
+
+      <p><a href="./">Vault Nest のトップページへ戻る</a></p>
+    </div>
+  </article>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <nav aria-label="サイトの情報">
+      <ul>
+        <li><a href="./">トップページ</a></li>
+        <li><a href="https://github.com/k4zuki02h4t4/vaultnest">GitHub リポジトリ</a></li>
+        <li><a href="https://github.com/k4zuki02h4t4/vaultnest/blob/main/LICENSE">MIT License</a></li>
+      </ul>
+    </nav>
+    <p>Vault Nest は K4zuki が開発している、MIT License のオープンソースソフトウェアです。</p>
+  </div>
+</footer>
+</body>
+</html>
