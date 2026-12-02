@@ -498,6 +498,7 @@ tbody th { font-weight: 700; }
 .lp .leaving-card > :last-child { margin-bottom: 0; }
 
 /* ---------- FAQ ---------- */
+.lp #faq .sec-head { max-width: 50rem; margin-inline: auto; }
 .lp .faq { max-width: 50rem; margin-inline: auto; display: grid; gap: var(--s3); }
 .lp .faq details {
   background: var(--white);
