@@ -15,7 +15,18 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Not actions/checkout: it fetches the commit by its SHA, and this
+      # repository uses SHA-256 object format, whose SHAs GitHub does not
+      # accept as fetch targets ("couldn't find remote ref <sha>").
+      # Fetching the tag by ref name works, so check out manually.
+      - name: Check out the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "refs/tags/${GITHUB_REF_NAME}"
+          git checkout -q FETCH_HEAD
 
       - uses: actions/setup-node@v4
         with:
