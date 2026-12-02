@@ -1,5 +1,5 @@
 {
-  "author": "K4zuki",
+  "author": "K4zuki T.",
   "authorUrl": "https://github.com/k4zuki02h4t4",
   "description": "Sync your vault with Dropbox, one folder per vault. Automatic sync, three-way merge, and safety guards against mass deletion.",
   "fundingUrl": {
@@ -11,5 +11,5 @@
   "isDesktopOnly": false,
   "minAppVersion": "1.15.1",
   "name": "Vault Nest",
-  "version": "0.3.2"
+  "version": "0.3.3"
 }
