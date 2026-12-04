@@ -215,7 +215,7 @@ describe("SyncService", () => {
 
     expect(await h.service.repairMarker()).toBe(true);
     const marker = h.provider.peek(".vaultnest.json");
-    expect(marker && JSON.parse(fromUtf8(marker.bytes)).vaultId).toBe("vault-A");
+    expect(marker && (JSON.parse(fromUtf8(marker.bytes)) as { vaultId?: string }).vaultId).toBe("vault-A");
     await untilSettled(h);
     expect(h.halts).toEqual(["halt-vault-mismatch"]); // no new halt after repair
   });

@@ -198,13 +198,15 @@ export class IndexedDbBaseStore implements BaseStore {
       let vals: unknown[] | null = null;
       const done = () => {
         if (keys === null || vals === null) return;
-        const ks = keys;
+        // Keys are always string file paths by construction
+        // (entryStore.put(entry, path)), so narrow at the type level.
+        const ks = keys as string[];
         const vs = vals;
         // Prototype-free: entry keys are file names, and "__proto__"
         // must be data, not a prototype write (audit A-8).
         const out = Object.create(null) as Record<string, BaseEntry>;
         ks.forEach((k, i) => {
-          out[String(k)] = vs[i] as BaseEntry;
+          out[k] = vs[i] as BaseEntry;
         });
         resolve(out);
       };

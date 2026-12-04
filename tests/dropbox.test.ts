@@ -47,7 +47,7 @@ class FakeDropbox {
     const path = url.pathname;
     const json = (status: number, obj: unknown): HttpResponse => {
       const text = JSON.stringify(obj);
-      return { status, headers: {}, arrayBuffer: new TextEncoder().encode(text).buffer as ArrayBuffer, text };
+      return { status, headers: {}, arrayBuffer: new TextEncoder().encode(text).buffer, text };
     };
 
     if (path === "/oauth2/token") {

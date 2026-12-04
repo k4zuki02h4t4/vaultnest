@@ -96,8 +96,11 @@ export function extractFrontmatter(text: string): string | null {
 /** Validation of a trigger key name (SHARE-SPEC 12.1). */
 export function isValidTriggerKey(key: string): boolean {
   if (typeof key !== "string" || key.length === 0 || key.length > 100) return false;
-  // No whitespace, line breaks, control characters, ':' or '#'.
-  return !/[\s:#\u0000-\u001f\u007f]/.test(key);
+  // First branch: whitespace (\s), ':', '#' and DEL (U+007F). Second branch:
+  // the C0 controls U+0000..U+001F, named through \p{Cc} (a literal range
+  // trips no-control-regex); \p{Cc} also matches C1 (U+0080..U+009F), so the
+  // lookahead excludes C1. Total = exactly /[\s:#\u0000-\u001f\u007f]/.
+  return !/[\s:#\x7f]|(?![\x80-\x9f])\p{Cc}/u.test(key);
 }
 
 /**

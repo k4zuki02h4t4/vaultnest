@@ -146,7 +146,7 @@ export default class VaultNestPlugin extends Plugin {
     this.settings = sanitizeSettings(await this.loadData());
     this.instanceId = this.resolveInstanceId();
     // Settle "a token is stored" before the settings page is first drawn,
-    // so the first display() does not trigger a second full rebuild.
+    // so the first render does not trigger a second full rebuild.
     await this.tokenPresence.refresh().catch(() => undefined);
 
     this.statusBarEl = this.addStatusBarItem();
@@ -269,7 +269,7 @@ export default class VaultNestPlugin extends Plugin {
     this.registerInterval(
       window.setInterval(() => {
         if (!this.settings.autoSync) return;
-        if (document.visibilityState !== "visible") return;
+        if (activeDocument.visibilityState !== "visible") return;
         // While a halt is unresolved, an idle tick would only repeat
         // the same halt notice every 30 seconds (field-fix review
         // L-2). Event triggers still re-probe, and resolving the
@@ -282,10 +282,11 @@ export default class VaultNestPlugin extends Plugin {
     this.registerDomEvent(window, "blur", () => {
       if (this.settings.autoSync) this.service?.requestSync("blur");
     });
-    this.registerDomEvent(document, "visibilitychange", () => {
+    const doc = activeDocument;
+    this.registerDomEvent(doc, "visibilitychange", () => {
       if (!this.settings.autoSync) return;
-      if (document.visibilityState === "hidden") this.service?.requestSync("hidden");
-      if (document.visibilityState === "visible") this.service?.requestSync("visible");
+      if (doc.visibilityState === "hidden") this.service?.requestSync("hidden");
+      if (doc.visibilityState === "visible") this.service?.requestSync("visible");
     });
 
     this.logger.info("Vault nest loaded");
@@ -1353,11 +1354,10 @@ class VaultNestSettingTab extends PluginSettingTab {
   }
 
   /**
-   * The page as declarative definitions: the same rows, in the same
-   * order and under the same conditions as display(). Built from the
-   * current locale and state on every call. Booleans are plain `control`
-   * toggles; rows that run flows are `render` rows that call the same
-   * plugin methods as the classic page.
+   * The page as declarative definitions; this is the only rendering path
+   * (there is no classic display() fallback). Built from the current
+   * locale and state on every call. Booleans are plain `control` toggles;
+   * rows that run flows are `render` rows that call the plugin methods.
    */
   override getSettingDefinitions(): SettingDefinitionItem[] {
     const plugin = this.plugin;
@@ -1724,7 +1724,8 @@ class VaultNestSettingTab extends PluginSettingTab {
   hasTextFocus(): boolean {
     const a = activeDocument.activeElement;
     return (
-      (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) &&
+      a !== null &&
+      (a.instanceOf(HTMLInputElement) || a.instanceOf(HTMLTextAreaElement)) &&
       this.containerEl.contains(a)
     );
   }
@@ -1744,360 +1745,5 @@ class VaultNestSettingTab extends PluginSettingTab {
     const top = this.containerEl.scrollTop;
     this.update();
     this.containerEl.scrollTop = top;
-  }
-
-  /** Fallback rebuild path (classic page): redraw, keeping the scroll position. */
-  redraw(): void {
-    const top = this.containerEl.scrollTop;
-    this.display();
-    this.containerEl.scrollTop = top;
-  }
-
-  override display(): void {
-    const { containerEl } = this;
-    const plugin = this.plugin;
-    const locale = appLocale();
-    containerEl.empty();
-    plugin.settingsGate.noteDrawn();
-
-    const heading = (text: string): void => {
-      new Setting(containerEl).setName(text).setHeading();
-    };
-    const bool = (
-      name: string,
-      desc: string | undefined,
-      get: () => boolean,
-      set: (v: boolean) => void,
-    ): void => {
-      const setting = new Setting(containerEl).setName(name);
-      if (desc !== undefined) setting.setDesc(desc);
-      setting.addToggle((toggle) =>
-        toggle.setValue(get()).onChange(async (value) => {
-          set(value);
-          await plugin.saveSettings();
-        }),
-      );
-    };
-
-    // One button for the connection, showing the action for the current
-    // state (token stored, and authorization not known to be broken). The
-    // state resolves asynchronously, so the button is filled in after.
-    const connection = new Setting(containerEl).setName(t(locale, "settings.connection"));
-    const renderConnectionButton = (connected: boolean): void => {
-      if (connected) {
-        connection.addButton((b) =>
-          b.setButtonText(t(locale, "settings.disconnect")).onClick(async () => {
-            b.setDisabled(true);
-            await plugin.disconnectWithShareOffer();
-            b.setDisabled(false);
-            plugin.settingsGate.force();
-          }),
-        );
-      } else {
-        connection.addButton((b) =>
-          b.setButtonText(t(locale, "settings.connect")).onClick(async () => {
-            await plugin.beginConnection();
-          }),
-        );
-      }
-    };
-    // If the token store cannot be read, fall back to Connect so the row
-    // is never left without a button.
-    void plugin
-      .showsDisconnectAction()
-      .then(renderConnectionButton)
-      .catch(() => renderConnectionButton(false));
-
-    bool(
-      t(locale, "settings.autoSync"),
-      undefined,
-      () => plugin.settings.autoSync,
-      (v) => (plugin.settings.autoSync = v),
-    );
-    bool(
-      t(locale, "settings.paused"),
-      t(locale, "settings.paused.desc"),
-      () => plugin.settings.pausedOnThisDevice,
-      (v) => (plugin.settings.pausedOnThisDevice = v),
-    );
-
-    new Setting(containerEl)
-      .setName(t(locale, "settings.resetLink"))
-      .setDesc(t(locale, "settings.resetLink.desc"))
-      .addButton((b) =>
-        b.setButtonText(t(locale, "settings.resetLink.button")).onClick(async () => {
-          if (!plugin.syncService) {
-            new Notice(t(locale, "notice.notConnected"));
-            return;
-          }
-          if (plugin.syncService.isResolving()) {
-            new Notice(t(locale, "notice.busy"));
-            return;
-          }
-          try {
-            const ok = await plugin.syncService.resetLink();
-            new Notice(t(locale, ok ? "notice.linkReset" : "notice.resolutionRefused"), 8000);
-          } catch {
-            new Notice(t(locale, "notice.resolutionFailed"), 8000);
-          }
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName(t(locale, "settings.trustLocal"))
-      .setDesc(t(locale, "settings.trustLocal.desc"))
-      .addButton((b) =>
-        b.setButtonText(t(locale, "settings.trustLocal.button")).onClick(() => {
-          if (!plugin.syncService) {
-            new Notice(t(locale, "notice.notConnected"));
-            return;
-          }
-          if (plugin.syncService.isResolving()) {
-            new Notice(t(locale, "notice.busy"));
-            return;
-          }
-          new ConfirmModal(
-            plugin.app,
-            t(locale, "settings.trustLocal"),
-            t(locale, "settings.trustLocal.confirm"),
-            (ok) => {
-              if (!ok) return;
-              void (async () => {
-                try {
-                  const done = await plugin.syncService?.trustLocalState();
-                  if (done === false) {
-                    new Notice(t(locale, "notice.resolutionRefused"), 8000);
-                  }
-                } catch {
-                  new Notice(t(locale, "notice.resolutionFailed"), 8000);
-                }
-              })();
-            },
-          ).open();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName(t(locale, "settings.repairMarker"))
-      .setDesc(t(locale, "settings.repairMarker.desc"))
-      .addButton((b) =>
-        b.setButtonText(t(locale, "settings.repairMarker.button")).onClick(async () => {
-          if (!plugin.syncService) {
-            new Notice(t(locale, "notice.notConnected"));
-            return;
-          }
-          if (plugin.syncService.isResolving()) {
-            new Notice(t(locale, "notice.busy"));
-            return;
-          }
-          try {
-            const ok = await plugin.syncService.repairMarker();
-            new Notice(t(locale, ok ? "notice.markerRepaired" : "notice.resolutionRefused"), 8000);
-          } catch {
-            new Notice(t(locale, "notice.resolutionFailed"), 8000);
-          }
-        }),
-      );
-
-    // The sharing section exists only when the provider supports sharing.
-    if (plugin.syncService?.hasSharing() ?? false) {
-      heading(t(locale, "settings.sharing.heading"));
-      this.drawSharing(containerEl, locale);
-    }
-
-    heading(t(locale, "settings.support.heading"));
-    bool(
-      t(locale, "settings.debugLog"),
-      t(locale, "settings.debugLog.desc"),
-      () => plugin.settings.debugLog,
-      (v) => (plugin.settings.debugLog = v),
-    );
-  }
-
-  /**
-   * Note sharing settings (SHARE-SPEC 12.1-12.3). Each row is drawn only
-   * when its own visibility condition holds; the caller has already
-   * checked that the provider supports sharing.
-   */
-  private drawSharing(containerEl: HTMLElement, locale: Locale): void {
-    const plugin = this.plugin;
-    const s = (): VaultNestSettings => plugin.settings;
-    const on = (): boolean => s().sharingEnabled && s().sharingConfirmed;
-    const guarded = makeGuardedAction({
-      getService: () => plugin.syncService,
-      notify: (key, timeoutMs) => {
-        if (timeoutMs === undefined) new Notice(t(locale, key));
-        else new Notice(t(locale, key), timeoutMs);
-      },
-      force: () => plugin.settingsGate.force(),
-    });
-
-    // Encryption excludes sharing; say why (SHARE-SPEC 10.3).
-    if (plugin.syncService?.shareBlockedByEncryption() ?? false) {
-      new Setting(containerEl).setName(t(locale, "settings.sharing.encryption"));
-    }
-
-    new Setting(containerEl)
-      .setName(t(locale, "settings.sharing.enable"))
-      .setDesc(tf(locale, "settings.sharing.enable.desc", { key: plugin.currentTriggerKey() }))
-      .addToggle((toggle) => {
-        toggle.setValue(on());
-        if (plugin.syncService?.shareBlockedByEncryption()) toggle.setDisabled(true);
-        toggle.onChange((value) => {
-          void guarded(async () => {
-            if (value) await plugin.startEnableSharing();
-            else await plugin.disableSharing();
-          });
-        });
-      });
-
-    if (s().sharingScopeBlocked) {
-      new Setting(containerEl)
-        .setName(t(locale, "settings.sharing.scopeMissing"))
-        .addButton((b) =>
-          b.setButtonText(t(locale, "settings.sharing.reauth")).setCta().onClick(() => {
-            void plugin.beginScopeUpgrade();
-          }),
-        );
-    }
-
-    if (on() && (plugin.syncService?.sharingMarkerLost ?? false)) {
-      new Setting(containerEl)
-        .setName(t(locale, "settings.sharing.markerLost"))
-        .addButton((b) =>
-          b.setButtonText(t(locale, "settings.sharing.markerRestore")).onClick(() => {
-            void guarded(async () => {
-              const r = await plugin.syncService?.restoreSharingMarker();
-              if (r === "written") new Notice(t(locale, "notice.sharing.markerRestored"));
-              else if (r === "pending") new Notice(t(locale, "notice.sharing.markerPending"));
-              plugin.syncService?.requestSharePhase("sharing-marker-restored");
-            });
-          }),
-        );
-    }
-
-    if (on() && (s().sharingLastSeen?.paused ?? false)) {
-      new Setting(containerEl)
-        .setName(t(locale, "settings.sharing.paused"))
-        .addButton((b) =>
-          b.setButtonText(t(locale, "settings.sharing.resume")).onClick(() => {
-            void guarded(() => plugin.startEnableSharing());
-          }),
-        );
-    }
-
-    if (on()) {
-      this.triggerDraft ??= plugin.currentTriggerKey();
-      new Setting(containerEl)
-        .setName(t(locale, "settings.sharing.triggerKey"))
-        .setDesc(t(locale, "settings.sharing.triggerKey.desc"))
-        .addText((text) =>
-          {
-            text.setValue(this.triggerDraft ?? "").onChange((v) => {
-              this.triggerDraft = v.trim();
-            });
-            text.inputEl.addEventListener("blur", () => plugin.settingsGate.flushDeferred());
-          },
-        )
-        .addButton((b) =>
-          b.setButtonText(t(locale, "settings.sharing.triggerKey.apply")).onClick(() => {
-            void guarded(async () => {
-              await plugin.changeTriggerKey(this.triggerDraft ?? "");
-              if (this.triggerDraft === plugin.currentTriggerKey()) this.triggerDraft = null;
-            });
-          }),
-        );
-    }
-
-    const batches = plugin.syncService?.pendingShareBatches;
-    if (on() && batches && batches.size > 0) {
-      const setting = new Setting(containerEl).setName(
-        t(locale, "settings.sharing.pending.approve"),
-      );
-      const lines: string[] = [];
-      for (const [kind, items] of batches) {
-        lines.push(
-          tf(
-            locale,
-            kind === "create"
-              ? "settings.sharing.pending.create"
-              : "settings.sharing.pending.destructive",
-            { count: items.length },
-          ),
-        );
-        setting.addButton((b) =>
-          b
-            .setButtonText(
-              `${t(locale, "settings.sharing.pending.approve")} (${kind === "create" ? "+" : "−"}${items.length})`,
-            )
-            .onClick(() => {
-              void guarded(async () => {
-                await plugin.syncService?.approveShareBatch(kind);
-              });
-            }),
-        );
-      }
-      setting.setDesc(lines.join("\n"));
-    }
-
-    if (on()) {
-      const list = new Setting(containerEl)
-        .setName(t(locale, "settings.sharing.list"))
-        .setDesc(t(locale, "settings.sharing.list.desc"));
-      const listEl = list.descEl.createDiv();
-      list.addButton((b) =>
-        b.setButtonText(t(locale, "settings.sharing.list.load")).onClick(async () => {
-          const svc = plugin.syncService;
-          if (!svc) return;
-          b.setDisabled(true);
-          try {
-            const res = await svc.inspectShares();
-            listEl.empty();
-            if (!res) {
-              new Notice(t(locale, "notice.busy"));
-              return;
-            }
-            const managedKeys = new Set([...res.inspection.managed].map((p) => pathKey(p)));
-            const managed = res.inspection.links.filter((l) => managedKeys.has(pathKey(l.path)));
-            const unmanaged = res.inspection.links.filter((l) => !managedKeys.has(pathKey(l.path)));
-            const section = (title: string, links: typeof managed): void => {
-              listEl.createEl("strong", { text: title });
-              const ul = listEl.createEl("ul");
-              if (links.length === 0) {
-                ul.createEl("li", { text: t(locale, "settings.sharing.list.empty") });
-              }
-              for (const link of links) {
-                const li = ul.createEl("li");
-                li.createEl("a", { text: link.path, href: link.url });
-              }
-            };
-            section(t(locale, "settings.sharing.list.managed"), managed);
-            section(t(locale, "settings.sharing.list.unmanaged"), unmanaged);
-          } catch {
-            new Notice(t(locale, "notice.resolutionFailed"), 8000);
-          } finally {
-            b.setDisabled(false);
-          }
-        }),
-      );
-    }
-
-    if (on()) {
-      new Setting(containerEl)
-        .setName(t(locale, "settings.sharing.revokeAll"))
-        .setDesc(t(locale, "settings.sharing.revokeAll.desc"))
-        .addButton((b) =>
-          b.setButtonText(t(locale, "settings.sharing.revokeAll.button")).onClick(async () => {
-            const ok = await plugin.ask(
-              t(locale, "settings.sharing.revokeAll"),
-              t(locale, "settings.sharing.revokeAll.confirm"),
-            );
-            if (!ok) return;
-            await guarded(async () => {
-              await plugin.revokeAllShares();
-            });
-          }),
-        );
-    }
   }
 }

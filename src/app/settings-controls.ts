@@ -18,8 +18,7 @@ export function readBoolControl(settings: Record<BoolControlKey, boolean>, key: 
 }
 
 /**
- * Store a boolean control and persist. This is what the classic page's
- * bool() helper does on change: set the field, then save.
+ * Store a boolean control and persist: set the field, then save.
  */
 export async function writeBoolControl(
   settings: Record<BoolControlKey, boolean>,

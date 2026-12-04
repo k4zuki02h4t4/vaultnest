@@ -341,7 +341,7 @@ export class SyncService {
   private lastSharePhaseAt = 0;
   private shareCarryOver = false;
   private forceSharePhase = false;
-  private shareRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private shareRetryTimer: number | null = null;
   /** The marker's "sharing" object vanished (an older device rewrote it). */
   sharingMarkerLost = false;
   /** Guard-stopped batches awaiting approval (SHARE-SPEC 6.5). */
@@ -358,7 +358,7 @@ export class SyncService {
   dispose(): void {
     this.disposed = true;
     if (this.shareRetryTimer !== null) {
-      clearTimeout(this.shareRetryTimer);
+      window.clearTimeout(this.shareRetryTimer);
       this.shareRetryTimer = null;
     }
   }
@@ -968,7 +968,7 @@ export class SyncService {
     if (!result.carryOver || !this.deps.settings().autoSync || this.disposed) return;
     if (result.retryAfterMs !== undefined) {
       if (this.shareRetryTimer !== null) return;
-      this.shareRetryTimer = setTimeout(() => {
+      this.shareRetryTimer = window.setTimeout(() => {
         this.shareRetryTimer = null;
         this.requestSync("share-retry");
       }, Math.max(1000, result.retryAfterMs));

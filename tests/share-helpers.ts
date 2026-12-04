@@ -51,7 +51,9 @@ function dump(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "boolean" || typeof v === "number") return String(v);
   if (Array.isArray(v)) return `[${v.map(dump).join(", ")}]`;
-  return JSON.stringify(String(v));
+  if (typeof v === "string") return JSON.stringify(v);
+  // Objects and other exotic values: the same "[object X]" text String(v) gave, without implicit stringification.
+  return JSON.stringify(Object.prototype.toString.call(v));
 }
 
 /** Build a note with frontmatter from an ordered record. */

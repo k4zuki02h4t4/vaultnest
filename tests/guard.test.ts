@@ -57,7 +57,7 @@ describe("assessSituation", () => {
 
 describe("checkMassDeletion", () => {
   const del = (type: "delete-local" | "delete-remote", n: number): Operation[] =>
-    Array.from({ length: n }, (_, i) => ({ type, path: `f${i}.md` }) as Operation);
+    Array.from({ length: n }, (_, i) => ({ type, path: `f${i}.md` }));
 
   it("small deletions pass", () => {
     const r = checkMassDeletion(del("delete-remote", 2), { localTotal: 100, remoteTotal: 100 });

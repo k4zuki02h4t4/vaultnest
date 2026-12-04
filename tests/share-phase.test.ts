@@ -207,7 +207,7 @@ describe("the owner's cases through the sync service", () => {
     await sync(d);
     const created = ofType(d, "created");
     expect(created).toHaveLength(1);
-    expect(created[0]).toEqual({ type: "created", paths: expect.arrayContaining(["a.md", "b.md"]) });
+    expect(created[0]).toEqual({ type: "created", paths: expect.arrayContaining(["a.md", "b.md"]) as string[] });
   });
 
   it("case 0: an empty publish does nothing", async () => {
@@ -669,7 +669,7 @@ describe("guards and approval (SHARE-SPEC 6.5)", () => {
     // The listing misses every link; the links themselves are still there.
     // 20 R7 candidates do not exceed the count of 20, so only the ratio
     // can stop them: 20 of 20 notes with a share-url is over 10%.
-    const realList = provider.sharing!.listLinks;
+    const realList = provider.sharing!.listLinks.bind(provider.sharing);
     provider.sharing!.listLinks = async () => [];
     await sync(d);
     expect(d.svc.pendingShareBatches.get("destructive")).toHaveLength(20);
@@ -760,7 +760,7 @@ describe("pause and revoke-all (R4, SHARE-SPEC 12.3)", () => {
     expect((await readMarker(provider))?.sharing).toEqual({
       triggerKey: "publish",
       paused: true,
-      pauseId: expect.any(String),
+      pauseId: expect.any(String) as string,
     });
 
     // The other device must not create links while the vault is paused.
@@ -1654,7 +1654,7 @@ describe("case 6 in the share phase (R8)", () => {
   it("a lone deferred write does not ask for another run by itself", async () => {
     const rig = phaseRig();
     rig.addNote("a.md", { publish: false }, true);
-    const ph = rig.phase(rig.provider.sharing!, fakePropsWriter(rig.adapter, new Set(["a.md"])));
+    const ph = rig.phase(rig.provider.sharing, fakePropsWriter(rig.adapter, new Set(["a.md"])));
     const r = await rig.run(ph, ["a.md"]);
     expect(r.deferredWrites).toEqual(["a.md"]);
     expect(r.adoptedPublished).toEqual([]);
@@ -1771,7 +1771,7 @@ describe("R8 budget bounds attempts, not only successes (M1, 6.5/6.7)", () => {
     const rig = phaseRig();
     const paths = padded("a", 25);
     for (const p of paths) rig.addNote(p, { publish: false }, true);
-    const r = await rig.run(rig.phase(rig.provider.sharing!, boom), paths);
+    const r = await rig.run(rig.phase(rig.provider.sharing, boom), paths);
     expect(r.failed).toHaveLength(20);
     expect(r.adoptedPublished).toEqual([]);
     expect(rig.provider.sharingCalls["listLinksForFile"] ?? 0).toBe(20);
@@ -1782,7 +1782,7 @@ describe("R8 budget bounds attempts, not only successes (M1, 6.5/6.7)", () => {
     const rig = phaseRig();
     const paths = padded("a", 25);
     for (const p of paths) rig.addNote(p, { publish: false }, true);
-    const ph = rig.phase(rig.provider.sharing!, fakePropsWriter(rig.adapter, new Set(paths)));
+    const ph = rig.phase(rig.provider.sharing, fakePropsWriter(rig.adapter, new Set(paths)));
     const r = await rig.run(ph, paths);
     expect(r.deferredWrites).toHaveLength(20);
     expect(rig.provider.sharingCalls["listLinksForFile"] ?? 0).toBe(20);
@@ -1793,7 +1793,7 @@ describe("R8 budget bounds attempts, not only successes (M1, 6.5/6.7)", () => {
     const rig = phaseRig();
     const paths = padded("a", 3);
     for (const p of paths) rig.addNote(p, { publish: false }, true);
-    const r = await rig.run(rig.phase(rig.provider.sharing!, boom), paths);
+    const r = await rig.run(rig.phase(rig.provider.sharing, boom), paths);
     expect(r.failed).toHaveLength(3);
     expect(r.carryOver).toBe(false);
   });
@@ -1818,7 +1818,7 @@ describe("R8 budget bounds attempts, not only successes (M1, 6.5/6.7)", () => {
       if (path.startsWith("a")) throw new Error("boom");
       return fakePropsWriter(rig.adapter)(path, change);
     };
-    const r = await rig.run(rig.phase(rig.provider.sharing!, writeFailsForAdopt), [...adopt, ...create]);
+    const r = await rig.run(rig.phase(rig.provider.sharing, writeFailsForAdopt), [...adopt, ...create]);
     expect(r.created).toHaveLength(15);
     expect(r.failed).toHaveLength(5);
     expect(rig.provider.sharingCalls["listLinksForFile"] ?? 0).toBe(5);
@@ -1903,7 +1903,7 @@ describe("R8 sees the editor's latest content (M3, 6.7)", () => {
       rig.adapter.put(p, note({ publish: true }));
       return true;
     };
-    const r = await rig.run(rig.phase(rig.provider.sharing!, undefined, flush), ["n.md"]);
+    const r = await rig.run(rig.phase(rig.provider.sharing, undefined, flush), ["n.md"]);
     expect(rig.writes).toEqual([]);
     expect(r.adoptedPublished).toEqual([]);
   });
@@ -1911,7 +1911,7 @@ describe("R8 sees the editor's latest content (M3, 6.7)", () => {
   it("an editor that cannot be saved skips the adoption this run, without provider calls", async () => {
     const rig = phaseRig();
     rig.addNote("n.md", { publish: false }, true);
-    const r = await rig.run(rig.phase(rig.provider.sharing!, undefined, async () => false), ["n.md"]);
+    const r = await rig.run(rig.phase(rig.provider.sharing, undefined, async () => false), ["n.md"]);
     expect(r.deferredWrites).toEqual(["n.md"]);
     expect(rig.writes).toEqual([]);
     expect(rig.provider.sharingCalls["listLinksForFile"] ?? 0).toBe(0);
@@ -1921,7 +1921,7 @@ describe("R8 sees the editor's latest content (M3, 6.7)", () => {
   it("a flushed, unchanged note is adopted as before", async () => {
     const rig = phaseRig();
     rig.addNote("n.md", { publish: false }, true);
-    const r = await rig.run(rig.phase(rig.provider.sharing!, undefined, async () => true), ["n.md"]);
+    const r = await rig.run(rig.phase(rig.provider.sharing, undefined, async () => true), ["n.md"]);
     expect(r.adoptedPublished).toEqual(["n.md"]);
   });
 });

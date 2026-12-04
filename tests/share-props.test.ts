@@ -172,11 +172,122 @@ describe("SHARE-SPEC 5: excluded files", () => {
 });
 
 describe("SHARE-SPEC 12.1: trigger key validation", () => {
-  it.each(["publish", "share", "公開", "my-key_2"])("accepts %s", (k) => {
-    expect(isValidTriggerKey(k)).toBe(true);
-  });
-  it.each(["", "a b", "a:b", "a#b", "a\nb", "a\tb", "a\u0001b"])("rejects %j", (k) => {
+  // The accepted set equals that of the original pattern: \s, ':', '#',
+  // U+0000..U+001F and U+007F are rejected.
+  // In particular the C1 controls U+0080..U+009F are ACCEPTED (they are neither
+  // \s nor in the original ranges); the pattern deliberately excludes them
+  // from \p{Cc}.
+  const at = (cp: number) => `a${String.fromCodePoint(cp)}b`;
+
+  it.each(["publish", "share", "Publish2", "my-key_2", "a.b", "公開", "公開フラグ", "rocket🚀", "👍", "🚀"])(
+    "accepts %j",
+    (k) => {
+      expect(isValidTriggerKey(k)).toBe(true);
+    },
+  );
+
+  it.each([
+    ["empty string", ""],
+    ["space", "a b"],
+    ["tab", "a\tb"],
+    ["newline", "a\nb"],
+    ["U+00A0 (no-break space)", "a\u00a0b"],
+    ["U+3000 (ideographic space)", "a\u3000b"],
+    ["colon", "a:b"],
+    ["leading colon", ":ab"],
+    ["colon alone", ":"],
+    ["hash", "a#b"],
+    ["trailing hash", "ab#"],
+    ["hash alone", "#"],
+  ])("rejects %s", (_name, k) => {
     expect(isValidTriggerKey(k)).toBe(false);
+  });
+
+  it("rejects every C0 control U+0000..U+001F, both edges included", () => {
+    expect(isValidTriggerKey(at(0x00))).toBe(false);
+    expect(isValidTriggerKey(at(0x1f))).toBe(false);
+    for (let cp = 0x00; cp <= 0x1f; cp++) expect(isValidTriggerKey(at(cp))).toBe(false);
+  });
+
+  it("rejects space U+0020 and accepts U+0021 just above it", () => {
+    expect(isValidTriggerKey(at(0x20))).toBe(false); // space
+    expect(isValidTriggerKey(at(0x21))).toBe(true); // '!'
+  });
+
+  it("rejects DEL U+007F and accepts the points just below and above it", () => {
+    expect(isValidTriggerKey(at(0x7f))).toBe(false);
+    expect(isValidTriggerKey(at(0x7e))).toBe(true); // '~'
+    expect(isValidTriggerKey(at(0x80))).toBe(true);
+  });
+
+  it("pins the C1 range U+0080..U+009F as ACCEPTED (same as the original pattern)", () => {
+    expect(isValidTriggerKey(at(0x80))).toBe(true);
+    expect(isValidTriggerKey(at(0x9f))).toBe(true);
+    for (let cp = 0x80; cp <= 0x9f; cp++) {
+      // U+0085 (NEL) is not \s in JavaScript either.
+      expect(isValidTriggerKey(at(cp))).toBe(true);
+    }
+    expect(isValidTriggerKey(at(0xa0))).toBe(false); // first point above C1 is whitespace
+    expect(isValidTriggerKey(at(0xa1))).toBe(true);
+  });
+
+  it("matches the original pattern for every code point U+0000..U+FFFF and astral samples", () => {
+    // Oracle for the original pattern's set, written without a control-character
+    // regex: \s (built-in) plus ':', '#', U+0000..U+001F and U+007F.
+    const rejectedByOriginal = (cp: number, k: string) =>
+      /\s/.test(k) || cp === 0x3a || cp === 0x23 || cp <= 0x1f || cp === 0x7f;
+    for (let cp = 0; cp <= 0xffff; cp++) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue; // lone surrogates, covered below
+      expect(isValidTriggerKey(at(cp))).toBe(!rejectedByOriginal(cp, at(cp)));
+    }
+    for (const k of ["a\ud83db", "a\ude80b", "a\u{1f680}b", "a\u{10ffff}b"]) {
+      expect(isValidTriggerKey(k)).toBe(true);
+    }
+  });
+
+  it("handles multi-character mixed positions like the original pattern", () => {
+    const c = (...cps: number[]) => String.fromCharCode(...cps);
+    expect(isValidTriggerKey(c(0x85, 0x01))).toBe(false); // C1 then C0: rejected by the C0
+    expect(isValidTriggerKey(c(0x01, 0x85))).toBe(false); // C0 then C1
+    expect(isValidTriggerKey(c(0x85, 0x9f))).toBe(true); // only C1: accepted
+    expect(isValidTriggerKey(c(0x7f, 0x85))).toBe(false); // DEL next to C1
+    expect(isValidTriggerKey(c(0x85, 0x7f))).toBe(false);
+    for (const bad of [":", "#", " ", "\u007f", "\u0001"]) {
+      expect(isValidTriggerKey(`${bad}publish`)).toBe(false); // forbidden at the very start
+      expect(isValidTriggerKey(`publish${bad}`)).toBe(false); // and at the very end
+      expect(isValidTriggerKey(`pub${bad}lish`)).toBe(false);
+    }
+    expect(isValidTriggerKey("publish")).toBe(true);
+  });
+
+  it("accepts every lone surrogate U+D800..U+DFFF and mixes them correctly", () => {
+    for (let cp = 0xd800; cp <= 0xdfff; cp++) {
+      expect(isValidTriggerKey(`a${String.fromCharCode(cp)}b`)).toBe(true);
+    }
+    const hi = String.fromCharCode(0xd83d);
+    const lo = String.fromCharCode(0xde80);
+    expect(isValidTriggerKey(hi + String.fromCharCode(0x85))).toBe(true); // surrogate + C1
+    expect(isValidTriggerKey(String.fromCharCode(0x85) + lo)).toBe(true);
+    expect(isValidTriggerKey(hi + String.fromCharCode(0x01))).toBe(false); // surrogate + C0
+    expect(isValidTriggerKey(String.fromCharCode(0x01) + lo)).toBe(false);
+  });
+
+  it("rejects the other Unicode whitespace that \\s covers", () => {
+    for (const cp of [0x0b, 0x0c, 0x1680, 0x2000, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0xfeff]) {
+      expect(isValidTriggerKey(at(cp))).toBe(false);
+    }
+    expect(isValidTriggerKey(at(0x200b))).toBe(true); // zero-width space is not \s
+  });
+
+  it("accepts 100 characters and rejects 101", () => {
+    expect(isValidTriggerKey("a".repeat(99))).toBe(true);
+    expect(isValidTriggerKey("a".repeat(100))).toBe(true);
+    expect(isValidTriggerKey("a".repeat(101))).toBe(false);
+  });
+
+  it("rejects a forbidden character even inside a key at the length limit", () => {
+    expect(isValidTriggerKey("a".repeat(99) + ":")).toBe(false);
+    expect(isValidTriggerKey("a".repeat(98) + "\u0000b")).toBe(false);
   });
 });
 

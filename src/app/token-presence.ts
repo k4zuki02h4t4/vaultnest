@@ -11,7 +11,7 @@ export class TokenPresence {
 
   constructor(
     /** Reads the store; resolves to the token or null. */
-    private readonly load: () => Promise<unknown | null>,
+    private readonly load: () => Promise<unknown>,
     /** Asks for a (coalesced) settings-page redraw. */
     private readonly requestRefresh: () => void,
   ) {}

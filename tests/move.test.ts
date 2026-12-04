@@ -402,7 +402,7 @@ describe("audit run-3 C-1/C-2: move race", () => {
   it("moved.rev missing and rev unverifiable: base keeps the old hash with no rev", async () => {
     const s = await execSetup();
     const original = s.provider.move!.bind(s.provider);
-    const origGetRev = s.provider.getRev!.bind(s.provider);
+    const origGetRev = s.provider.getRev.bind(s.provider);
     (s.provider as { move?: unknown }).move = async (from: string, to: string) => {
       await original(from, to);
       return {};
@@ -430,7 +430,7 @@ describe("audit run-3 C-1/C-2: move race", () => {
       baseContentAvailable: false,
     };
     const original = s.provider.move!.bind(s.provider);
-    const origGetRev = s.provider.getRev!.bind(s.provider);
+    const origGetRev = s.provider.getRev.bind(s.provider);
     (s.provider as { move?: unknown }).move = async (from: string, to: string) => {
       await original(from, to);
       return {};

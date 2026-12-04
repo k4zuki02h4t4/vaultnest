@@ -104,11 +104,11 @@ describe("A-3: sanitizeSettings", () => {
   it("falls back to defaults for missing, mistyped, and non-finite values", () => {
     expect(sanitizeSettings(null).massDeletionCount).toBe(20);
     expect(sanitizeSettings("junk").massDeletionRatio).toBe(0.1);
-    expect(sanitizeSettings({ massDeletionCount: 1e999 }).massDeletionCount).toBe(20);
+    expect(sanitizeSettings({ massDeletionCount: Number.POSITIVE_INFINITY }).massDeletionCount).toBe(20);
     expect(sanitizeSettings({ massDeletionCount: {} }).massDeletionCount).toBe(20);
     expect(sanitizeSettings({ massDeletionCount: "20" }).massDeletionCount).toBe(20);
     expect(sanitizeSettings({ massDeletionRatio: Number.NaN }).massDeletionRatio).toBe(0.1);
-    expect(sanitizeSettings({ maxFileSizeMb: 1e999 }).maxFileSizeMb).toBe(50);
+    expect(sanitizeSettings({ maxFileSizeMb: Number.POSITIVE_INFINITY }).maxFileSizeMb).toBe(50);
     expect(sanitizeSettings({ maxFileSizeMb: 0 }).maxFileSizeMb).toBe(50);
     expect(sanitizeSettings({ debounceSeconds: -1 }).debounceSeconds).toBe(2);
     expect(sanitizeSettings({ autoSync: "yes" }).autoSync).toBe(true);
@@ -226,7 +226,7 @@ describe("A-1: delete-remote enforces the planned rev in the executor", () => {
   });
 
   it("keeps the safety copy for non-trash providers, after the rev check", async () => {
-    const { inner, provider, local, base, ops, triplets } = await setup(false);
+    const { provider, local, base, ops, triplets } = await setup(false);
     const saves: { path: string; side: string; text: string }[] = [];
     const report = await executePlan(ops, triplets, execDeps(provider, local, base, saves));
     expect(report.applied).toHaveLength(1);
@@ -845,7 +845,7 @@ describe("service level: sync after an account switch (A-4 / N2)", () => {
     // vault's marker under the kept vault id.
     expect(adapter.files.has("remote.md")).toBe(true);
     const marker = provider.peek(".vaultnest.json");
-    expect(marker && JSON.parse(fromUtf8(marker.bytes)).vaultId).toBe("vault-X");
+    expect(marker && (JSON.parse(fromUtf8(marker.bytes)) as { vaultId?: string }).vaultId).toBe("vault-X");
   });
 
   it("a different vault's marker in the new folder still halts (N2 protection)", async () => {

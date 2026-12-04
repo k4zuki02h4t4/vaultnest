@@ -330,7 +330,10 @@ export const dicts: Record<Locale, Record<MessageKey, string>> = { en, ja };
 - ignore the language the user picked inside Obsidian.
  */
 export function detectLocale(appLanguage?: string): Locale {
-  const lang = (appLanguage ?? globalThis.navigator?.language ?? "en").toLowerCase();
+  // activeWindow is an Obsidian global and is undefined under Node (tests).
+  const navLanguage =
+    typeof activeWindow !== "undefined" ? activeWindow.navigator?.language : undefined;
+  const lang = (appLanguage ?? navLanguage ?? "en").toLowerCase();
   return lang.startsWith("ja") ? "ja" : "en";
 }
 

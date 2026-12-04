@@ -59,7 +59,7 @@ describe("boolean controls", () => {
   });
 });
 
-describe("row plan (same rows as the classic display())", () => {
+describe("row plan", () => {
   it("without sharing: connection, toggles, buttons, then the Support section", () => {
     expect(visibleRows(ctx())).toEqual([
       "connection",

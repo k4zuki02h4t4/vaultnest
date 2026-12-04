@@ -16,8 +16,8 @@ export interface RefreshTimers {
 }
 
 const realTimers: RefreshTimers = {
-  set: (fn, ms) => setTimeout(fn, ms),
-  clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  set: (fn, ms) => window.setTimeout(fn, ms),
+  clear: (h) => window.clearTimeout(h as number),
 };
 
 /** The settings fields the page shows (a subset of VaultNestSettings). */
