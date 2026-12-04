@@ -76,8 +76,16 @@ export class FakeDataAdapter {
     this.files.delete(path);
   }
 
-  async rmdir(path: string): Promise<void> {
+  async rmdir(path: string, recursive?: boolean): Promise<void> {
     this.folders.delete(path);
+    if (!recursive) return;
+    const prefix = `${path}/`;
+    for (const key of [...this.files.keys()]) {
+      if (key.startsWith(prefix)) this.files.delete(key);
+    }
+    for (const key of [...this.folders]) {
+      if (key.startsWith(prefix)) this.folders.delete(key);
+    }
   }
 
   async remove(path: string): Promise<void> {

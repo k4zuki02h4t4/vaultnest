@@ -142,6 +142,15 @@ describe("A-3: sanitizeSettings", () => {
         "massDeletionRatio",
         "maxFileSizeMb",
         "pausedOnThisDevice",
+        // Note sharing, per device (SHARE-SPEC 12.1).
+        "sharingApproved",
+        "sharingConfirmed",
+        "sharingEnabled",
+        "sharingFirstRun",
+        "sharingLastSeen",
+        "sharingNotified",
+        "sharingPendingMarker",
+        "sharingScopeBlocked",
       ].sort(),
     );
   });

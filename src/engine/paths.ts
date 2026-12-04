@@ -82,6 +82,17 @@ export function conflictCopyPath(path: string, date: Date, deviceName: string): 
   return `${dir}${stem} (conflict ${localDayString(date)} ${sanitizeDeviceName(deviceName)})${ext}`;
 }
 
+/**
+ * True when the file name has exactly the shape conflictCopyPath
+ * produces — "name (conflict YYYY-MM-DD device).ext", optionally
+ * numbered by numberedVariant. A note that merely contains
+ * "(conflict " in its name does not match (SHARE-SPEC 5).
+ */
+export function isConflictCopyPath(path: string): boolean {
+  const name = normalizePath(path).split("/").pop() ?? "";
+  return /^.* \(conflict \d{4}-\d{2}-\d{2} [^/]+\)( \d+)?(\.[^./ ]+)?$/.test(name);
+}
+
 /** "name (conflict ...).md" -> "name (conflict ...) 2.md" for n >= 2. */
 export function numberedVariant(path: string, n: number): string {
   const dot = path.lastIndexOf(".");

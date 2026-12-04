@@ -13,6 +13,11 @@ export interface TokenSet {
   /** Epoch ms when the access token expires. */
   expiresAt: number;
   accountId?: string;
+  /**
+   * Scopes granted to this token, as the token response reported them
+   * (SHARE-SPEC 9.2). Undefined for tokens stored before 0.4.0.
+   */
+  scopes?: string[];
 }
 
 export interface TokenStore {
@@ -43,6 +48,37 @@ export const DROPBOX_SCOPES = [
   "files.content.write",
   "account_info.read",
 ].join(" ");
+
+/** Scopes the sharing feature adds on demand (SHARE-SPEC 9.2). */
+export const SHARING_SCOPES = ["sharing.read", "sharing.write"];
+
+/** True when the token was granted every scope in `needed`. */
+export function hasScopes(tokens: TokenSet | null, needed: readonly string[]): boolean {
+  const granted = tokens?.scopes;
+  if (!granted) return false;
+  return needed.every((s) => granted.includes(s));
+}
+
+/**
+ * Whether a token from a scope upgrade may replace the stored one
+ * (SHARE-SPEC 9.2): only with a connection to upgrade, and only for
+ * the same Dropbox account. Both account IDs must be known: a missing
+ * one cannot prove the account is the same, so it refuses (callers
+ * fill missing IDs first, see DropboxAuth.checkUpgradeAccount).
+ */
+export function scopeUpgradeAllowed(previous: TokenSet | null, next: TokenSet): boolean {
+  if (!previous) return false;
+  if (!previous.accountId || !next.accountId) return false;
+  return previous.accountId === next.accountId;
+}
+
+const CURRENT_ACCOUNT_URL = "https://api.dropboxapi.com/2/users/get_current_account";
+
+function parseScopes(scope: unknown): string[] | undefined {
+  if (typeof scope !== "string") return undefined;
+  const list = scope.split(/\s+/).filter((s) => s !== "");
+  return list.length > 0 ? list : undefined;
+}
 
 export function base64UrlEncode(bytes: Uint8Array): string {
   let bin = "";
@@ -76,14 +112,20 @@ export const DROPBOX_APP_KEY = "e8ruptmfa4tv8pk";
  */
 export const AUTH_REDIRECT_URI = "obsidian://vaultnest-auth";
 
-export function buildAuthorizeUrl(appKey: string, challenge: string, state: string): string {
+export function buildAuthorizeUrl(
+  appKey: string,
+  challenge: string,
+  state: string,
+  extraScopes: readonly string[] = [],
+): string {
+  const scope = [DROPBOX_SCOPES, ...extraScopes].join(" ");
   const params = new URLSearchParams({
     client_id: appKey,
     response_type: "code",
     code_challenge: challenge,
     code_challenge_method: "S256",
     token_access_type: "offline",
-    scope: DROPBOX_SCOPES,
+    scope,
     redirect_uri: AUTH_REDIRECT_URI,
     state,
   });
@@ -96,6 +138,7 @@ interface TokenResponse {
   refresh_token?: string;
   expires_in: number;
   account_id?: string;
+  scope?: string;
 }
 
 export class DropboxAuth {
@@ -108,7 +151,11 @@ export class DropboxAuth {
   /** Exchange an authorization code (delivered via the obsidian://
    *  redirect) for tokens and persist them. The token request must
    *  repeat the same redirect_uri the code was issued for. */
-  async exchangeCode(code: string, verifier: string): Promise<TokenSet> {
+  async exchangeCode(
+    code: string,
+    verifier: string,
+    opts: { save?: boolean } = {},
+  ): Promise<TokenSet> {
     const body = new URLSearchParams({
       grant_type: "authorization_code",
       code,
@@ -126,9 +173,66 @@ export class DropboxAuth {
       refreshToken: data.refresh_token,
       expiresAt: Date.now() + data.expires_in * 1000,
       accountId: data.account_id,
+      scopes: parseScopes(data.scope),
     };
-    await this.store.save(tokens);
+    // A scope upgrade exchanges first and saves only after the caller
+    // has checked the account did not change (SHARE-SPEC 9.2).
+    if (opts.save !== false) await this.store.save(tokens);
     return tokens;
+  }
+
+  /**
+   * The account a token belongs to, from users/get_current_account
+   * (account_info.read is in the default scopes). Null when the lookup
+   * fails or the answer carries no ID.
+   */
+  async lookupAccountId(access: string): Promise<string | null> {
+    try {
+      const res = await this.http({
+        url: CURRENT_ACCOUNT_URL,
+        method: "POST",
+        headers: { Authorization: `Bearer ${access}` },
+      });
+      if (res.status < 200 || res.status >= 300) return null;
+      const body = jsonOf(res) as { account_id?: unknown } | null;
+      const id = body?.account_id;
+      return typeof id === "string" && id !== "" ? id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Account check for a scope upgrade (SHARE-SPEC 9.2), against the
+   * token currently stored. An account ID missing on either side is
+   * looked up with that token; if it still cannot be learned, the
+   * upgrade is refused rather than assumed to be the same account.
+   * `accountId` is the upgraded token's ID, to store with it.
+   */
+  async checkUpgradeAccount(next: TokenSet): Promise<{ allowed: boolean; accountId?: string }> {
+    const stored = await this.store.load();
+    if (!stored) return { allowed: false };
+    let previousId = stored.accountId ?? null;
+    if (!previousId) {
+      try {
+        // The store still holds the old token (the upgrade exchanged
+        // with save: false), so this is the old connection's token.
+        previousId = await this.lookupAccountId(await this.accessToken());
+      } catch {
+        previousId = null;
+      }
+    }
+    const nextId = next.accountId ?? (await this.lookupAccountId(next.accessToken));
+    const allowed = scopeUpgradeAllowed(
+      { ...stored, accountId: previousId ?? undefined },
+      { ...next, accountId: nextId ?? undefined },
+    );
+    return allowed && nextId ? { allowed, accountId: nextId } : { allowed: false };
+  }
+
+  /** Persist a token set obtained with exchangeCode(..., { save: false }). */
+  async storeTokens(tokens: TokenSet): Promise<void> {
+    await this.store.save(tokens);
   }
 
   /** A currently valid access token, refreshing when needed. */
@@ -146,6 +250,7 @@ export class DropboxAuth {
       ...tokens,
       accessToken: data.access_token,
       expiresAt: Date.now() + data.expires_in * 1000,
+      scopes: parseScopes(data.scope) ?? tokens.scopes,
     };
     await this.store.save(refreshed);
     return refreshed.accessToken;

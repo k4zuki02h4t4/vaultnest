@@ -6,10 +6,12 @@ import {
   type LayoutOutcome,
   type ProviderCapabilities,
   type RemoteEntry,
+  type ShareLinks,
   type SyncProvider,
   type UploadExpectation,
 } from "../provider";
 import type { DropboxAuth } from "./auth";
+import { DropboxShareLinks } from "./sharing";
 import { headerOf, jsonOf, type HttpFunc, type HttpResponse } from "./http";
 
 const RPC_BASE = "https://api.dropboxapi.com/2";
@@ -219,6 +221,39 @@ export class DropboxProvider implements SyncProvider {
       throw err;
     }
   }
+
+  /**
+   * Engine move (review/MOVE-SPEC.md 4): files/move_v2 keeps the
+   * file's identity, so its shared link follows (SHARE-SPEC V1). A
+   * taken destination is already-exists; a vanished source is
+   * not-found. move_v2 has no rev precondition; the executor
+   * re-reads the source rev before calling this.
+   */
+  async move(from: string, to: string): Promise<{ rev?: string }> {
+    try {
+      const res = (await this.rpc("files/move_v2", {
+        from_path: this.apiPath(from),
+        to_path: this.apiPath(to),
+        autorename: false,
+        allow_ownership_transfer: false,
+      })) as unknown as { metadata?: { rev?: unknown } } | null;
+      const rev = res?.metadata?.rev;
+      return { rev: typeof rev === "string" ? rev : undefined };
+    } catch (err) {
+      if (err instanceof ProviderError && err.code === "conflict") {
+        throw new ProviderError("already-exists", `move destination exists: ${to}`);
+      }
+      throw err;
+    }
+  }
+
+  /** Share links (SHARE-SPEC chapter 9). */
+  readonly sharing: ShareLinks = new DropboxShareLinks({
+    rpcRaw: (endpoint, arg) => this.rpcRaw(endpoint, arg),
+    apiPath: (p) => this.apiPath(p),
+    rootPath: () => this.rootPath,
+    ensureOk,
+  });
 
   /** Vault-relative path -> API path inside the vault's folder. */
   private apiPath(path: string): string {
@@ -1263,8 +1298,15 @@ export class DropboxProvider implements SyncProvider {
   }
 
   private async rpc(endpoint: string, arg: unknown): Promise<DropboxListPage> {
+    const res = await this.rpcRaw(endpoint, arg);
+    ensureOk(res, endpoint);
+    return jsonOf(res) as DropboxListPage;
+  }
+
+  /** An RPC call whose error body the caller inspects itself. */
+  private async rpcRaw(endpoint: string, arg: unknown): Promise<HttpResponse> {
     const token = await this.auth.accessToken();
-    const res = await this.http({
+    return this.http({
       url: `${RPC_BASE}/${endpoint}`,
       method: "POST",
       headers: {
@@ -1273,8 +1315,6 @@ export class DropboxProvider implements SyncProvider {
       },
       body: JSON.stringify(arg),
     });
-    ensureOk(res, endpoint);
-    return jsonOf(res) as DropboxListPage;
   }
 
   private async contentRaw(
@@ -1404,9 +1444,18 @@ function stripRootSegment(display: string): string {
  * Maps Dropbox HTTP errors onto ProviderError codes. Dropbox puts the
  * machine-readable summary in the JSON body's error_summary field.
  */
-function ensureOk(res: HttpResponse, endpoint: string): void {
+export function ensureOk(res: HttpResponse, endpoint: string): void {
   if (res.status >= 200 && res.status < 300) return;
   if (res.status === 401) {
+    // Dropbox answers a token without the needed scope with 401 too;
+    // the body tells the two apart (SHARE-SPEC 9.2). Only the feature
+    // needing the scope stops; the connection itself is fine. Limited
+    // to the sharing endpoints: the sync core keeps treating every 401
+    // as auth, as before, so a scope problem there still surfaces as
+    // "reconnect" instead of being swallowed by the share phase's code.
+    if (endpoint.startsWith("sharing/") && /missing_scope/.test(res.text ?? "")) {
+      throw new ProviderError("missing-scope", `Dropbox token lacks a required scope (${endpoint})`);
+    }
     throw new ProviderError("auth", `Dropbox authentication failed (${endpoint})`);
   }
   if (res.status === 429) {
@@ -1432,6 +1481,11 @@ function ensureOk(res: HttpResponse, endpoint: string): void {
     (endpoint === "files/download" && summary.includes("not_file"))
   ) {
     throw new ProviderError("not-found", `Dropbox path not found (${endpoint}): ${summary}`);
+  }
+  if (summary.includes("too_many_write_operations") || summary.includes("internal_error") || res.status >= 500) {
+    // Checked before "conflict": Dropbox can answer a write-lock clash
+    // as e.g. "to/too_many_write_operations/..". Retry later.
+    throw new ProviderError("transient", `Dropbox temporary failure (HTTP ${res.status}, ${endpoint}): ${summary}`);
   }
   if (summary.includes("conflict")) {
     throw new ProviderError("conflict", `Dropbox conflict (${endpoint}): ${summary}`);

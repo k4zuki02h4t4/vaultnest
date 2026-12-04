@@ -11,7 +11,7 @@ Vault Nest is a community plugin for Obsidian that syncs your vault with Dropbox
 
 When you edit a note, Vault Nest syncs it automatically. If the same file was edited on two devices, it merges the changes when they do not overlap. When the changes cannot be merged, it keeps both versions as a conflict copy instead of deleting one. If a sync would delete many files at once, Vault Nest asks you first, and it stops syncing rather than risk losing your notes. Keeping your notes safe comes first.
 
-> **Software in development (version 0.3.7)**
+> **Software in development (version 0.4.0)**
 > If you try it, back up your vault first.
 
 ## Features
@@ -21,6 +21,7 @@ When you edit a note, Vault Nest syncs it automatically. If the same file was ed
 - Automatic sync: Vault Nest syncs when Obsidian starts, a few seconds after you stop editing, when you come back to the app, and every 30 seconds while the app stays open
 - Three-way merge: if the same Markdown file was edited on several devices, changes that do not overlap are merged automatically. Frontmatter (the settings block at the top of a file) is merged key by key
 - Conflict copies: edits that cannot be merged are kept as a conflict copy. Neither version is deleted
+- Undo copies: before a merge — and before a delete the provider cannot undo — Vault Nest keeps the previous version as a plain file in the plugin's own folder (`.obsidian/plugins/vaultnest/versions`), never synced, so you can undo by hand. Copies are kept for 30 days and pruned to at most 20 per file and side, 200 MB in total; a copy identical to the newest one is not stored twice
 - Mass deletion guard: a sync that would delete 20 or more files, or more than 10% of all files, asks for your confirmation first
 - No mixing up vaults: a marker file (`.vaultnest.json`) in the remote folder ties it to one vault, so Vault Nest never syncs a folder that belongs to another vault. If the folder is emptied or disappears, sync stops instead of deleting local files
 - Tokens stored safely: Dropbox access tokens are stored only in Obsidian's SecretStorage. They are never written to files in your vault

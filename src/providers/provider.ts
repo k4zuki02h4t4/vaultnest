@@ -8,6 +8,8 @@
  * safety: a broken provider must never be able to corrupt the engine).
  */
 
+import { normalizePath, pathKey } from "../engine/paths";
+
 export interface RemoteEntry {
   /** Display path (case preserved), vault-relative. */
   path: string;
@@ -50,6 +52,20 @@ export type ProviderErrorCode =
   | "reset"
   /** Provider-internal write conflict; upload() refines it by expectation. */
   | "conflict"
+  /**
+   * The token lacks a scope the call needs (Dropbox answers 401 with
+   * missing_scope). Distinct from "auth": the connection still works
+   * for sync; only the feature needing the scope must stop
+   * (SHARE-SPEC 9.2).
+   */
+  | "missing-scope"
+  /**
+   * A temporary provider-side failure (HTTP 5xx, Dropbox
+   * too_many_write_operations / internal_error): retrying later may
+   * succeed, so callers must not take an irreversible fallback on it
+   * (MOVE-SPEC 4.2).
+   */
+  | "transient"
   | "unknown";
 
 export class ProviderError extends Error {
@@ -127,4 +143,70 @@ export interface SyncProvider {
    * A-1). Optional: callers fall back to download() when absent.
    */
   getRev?(path: string): Promise<string | undefined>;
+  /**
+   * Move a file, keeping its identity (review/MOVE-SPEC.md 5): throws
+   * already-exists when `to` is taken and not-found when `from` is
+   * gone. Optional: without it, renames stay upload + delete.
+   */
+  move?(from: string, to: string): Promise<{ rev?: string }>;
+  /**
+   * Public share links (SHARE-SPEC chapter 8). The presence of this
+   * member is the capability; providers without sharing omit it.
+   */
+  readonly sharing?: ShareLinks;
+}
+
+/** A view link attached to one file of this vault (SHARE-SPEC 8). */
+export interface ShareLink {
+  /** The current URL as the provider reports it. Secret: never log. */
+  url: string;
+  /** Link identity (the same value linkKeyOf returns for its URL). */
+  key: string;
+  /** Vault-relative path of the file the link is attached to. */
+  path: string;
+  /** The audience actually applied. */
+  audience: "public" | "team-only" | "other";
+  /** Expiry time (ISO 8601), when the link has one. */
+  expires?: string;
+}
+
+/**
+ * Provider-neutral share-link operations (SHARE-SPEC chapter 8).
+ * Paths are vault-relative and matched per the provider's
+ * caseInsensitivePaths. Implementations never return links outside
+ * this vault's folder, folder links, or edit links. A listing that
+ * fails part-way throws; partial results are never returned (R0).
+ */
+export interface ShareLinks {
+  /** Idempotent: returns the file's existing view link, or creates one. */
+  ensureLink(path: string): Promise<ShareLink>;
+  /** Every view link on this vault's files, all pages. */
+  listLinks(): Promise<ShareLink[]>;
+  /**
+   * Re-check one file's own links (never its parent folders'). Every
+   * returned link's `path` must match `path` (per caseInsensitivePaths):
+   * R8 adopts what this returns, so a folder's or another file's link
+   * must never come back (SHARE-SPEC 8). See `linksAtPath`.
+   */
+  listLinksForFile(path: string): Promise<ShareLink[]>;
+  /** Revoke a link; an already-gone link counts as success. */
+  revokeLink(link: ShareLink): Promise<void>;
+  /** Link identity from a URL, or null when the URL is not this provider's link. */
+  linkKeyOf(url: string): string | null;
+}
+
+/**
+ * The listLinksForFile contract (SHARE-SPEC 8): keep only the links
+ * whose own path is the queried path, compared per the provider's
+ * caseInsensitivePaths. Providers run their per-file results through
+ * this, so a folder's link or another file's link can never reach R8.
+ */
+export function linksAtPath(
+  links: readonly ShareLink[],
+  path: string,
+  caseInsensitive: boolean,
+): ShareLink[] {
+  const keyOf = (p: string): string => (caseInsensitive ? pathKey(p) : normalizePath(p));
+  const want = keyOf(path);
+  return links.filter((l) => keyOf(l.path) === want);
 }

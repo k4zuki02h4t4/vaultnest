@@ -61,7 +61,14 @@ export type Operation =
   /** Contents already agree; only the base record advances. */
   | { type: "converge"; path: string }
   /** Both sides deleted the file; forget the base record. */
-  | { type: "drop-base"; path: string };
+  | { type: "drop-base"; path: string }
+  /**
+   * A local rename, carried to the remote as a move (review/MOVE-SPEC.md):
+   * replaces the pair delete-remote(from) + upload-new(path), so the
+   * remote file keeps its identity (and its shared link). expectRev is
+   * the planned rev of the remote file at `from`.
+   */
+  | { type: "move-remote"; path: string; from: string; expectRev?: string };
 
 export type PlanMode =
   /** Regular sync with a valid base. */

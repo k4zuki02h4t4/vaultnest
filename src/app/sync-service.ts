@@ -18,6 +18,7 @@ import {
   type LayoutOutcome,
   type ProviderCapabilities,
   type RemoteEntry,
+  type ShareLinks,
   type SyncProvider,
   type UploadExpectation,
 } from "../providers/provider";
@@ -28,9 +29,30 @@ import {
   type BaseStoreData,
 } from "../state/store";
 import { passthroughTransform } from "../transform/transform";
-import { newMarker, readMarker, writeMarker } from "./marker";
+import type { RenameJournal } from "../engine/move";
+import type { PresentFile } from "../engine/types";
+import {
+  isShareTarget,
+  SharePhase,
+  type ShareInspection,
+  type SharePhaseResult,
+  type SharePropsChange,
+  type WriteOutcome,
+} from "../share/phase";
+import { approvalKey, type ShareDecision } from "../share/plan";
+import type { YamlParser } from "../share/props";
+import {
+  DEFAULT_SHARING_MARKER,
+  newMarker,
+  pauseGeneration,
+  readMarker,
+  updateMarkerSharing,
+  writeMarker,
+  type PendingSharingMarker,
+  type SharingMarker,
+} from "./marker";
 import type { ObsidianLocalAdapter } from "./obsidian-local";
-import type { VaultNestSettings } from "./settings";
+import { clearSharingDeviceState, MAX_NOTIFIED, type VaultNestSettings } from "./settings";
 
 export type SyncStatus =
   | "not-connected"
@@ -111,7 +133,77 @@ export interface SyncServiceDeps {
    * undiagnosable from outside. Implementations dedupe.
    */
   noteDeferral?: (path: string, reason: string) => void;
+  /**
+   * Obsidian rename events, for carrying renames to the remote as
+   * moves (review/MOVE-SPEC.md 3.3). Owned by the plugin so it
+   * survives service rebuilds. Optional: hash pairing still works.
+   */
+  renameJournal?: RenameJournal;
+  /** The app side of note sharing (SHARE-SPEC). Absent: no share phase. */
+  share?: ShareHost;
 }
+
+/** Aggregated share notices (SHARE-SPEC 12.3). Never carries URLs. */
+export type ShareNotice =
+  | { type: "created" | "revoked" | "unpublished" | "adopted-published"; paths: string[] }
+  | { type: "unresolved"; paths: string[] }
+  | { type: "invalid"; path: string; reason: string }
+  | { type: "non-public"; path: string }
+  | { type: "failing"; path: string }
+  | { type: "pending"; kind: "create" | "destructive"; count: number }
+  | { type: "missing-scope" }
+  | { type: "marker-lost" }
+  /**
+   * A pending "resume" was not applied: the vault's current pause is not
+   * the one the user resumed (paused again since, or not recorded).
+   */
+  | { type: "pause-kept" };
+
+/**
+ * Outcome of "revoke all" (12.3). "incomplete": the pause is written but
+ * not every receipt link was revoked (listing failed, missing scope,
+ * auth, rate limit, stop, or per-link failures). The device keeps its
+ * share state so later runs retry; the caller must not treat it as
+ * done (e.g. must not drop the token). `remaining` is null when the
+ * count is unknown.
+ */
+export type RevokeAllResult =
+  | { status: "done"; revoked: number; deferred: number }
+  | { status: "incomplete"; revoked: number; remaining: number | null; reason: string }
+  | { status: "marker-failed" | "busy" | "unavailable" };
+
+export interface ShareHost {
+  /** Obsidian's YAML parser (parseYaml) in the app. */
+  parseYaml: YamlParser;
+  /** Write share-url / publish through processFrontMatter (SHARE-SPEC 4.2). */
+  writeProps(path: string, change: SharePropsChange): Promise<WriteOutcome>;
+  notify(notice: ShareNotice): void;
+  /** Persist the (mutated) settings object. */
+  saveSettings(): Promise<void>;
+  /** Encryption excludes sharing (SHARE-SPEC 10.3). */
+  encryptionEnabled?(): boolean;
+}
+
+/** What one finished run leaves for the share phase. */
+interface RunState {
+  remote: RemoteEntry[];
+  scanFiles: ReadonlyMap<string, PresentFile>;
+  applied: Operation[];
+  markerSharing: SharingMarker | null;
+}
+
+export type ShareBatchKind = "create" | "destructive";
+
+/** A log-safe error label: the provider code or the error's class, never a body or URL. */
+function errName(err: unknown): string {
+  if (err instanceof ProviderError) return err.code;
+  return err instanceof Error ? err.name : "error";
+}
+
+/** Periodic inventory interval for the share phase (SHARE-SPEC 6.1). */
+const SHARE_INVENTORY_MS = 10 * 60 * 1000;
+/** Consecutive failures before a "keeps failing" notice (12.3). */
+const SHARE_FAILING_AFTER = 3;
 
 const MAX_REPLAN_ROUNDS = 3;
 const MERGE_BASE_CACHE_LIMIT = 1024 * 1024;
@@ -192,6 +284,20 @@ export class RunCacheProvider implements SyncProvider {
     await this.inner.delete(path, expectRev);
     this.evict(path);
   }
+  get move(): ((from: string, to: string) => Promise<{ rev?: string }>) | undefined {
+    const inner = this.inner;
+    if (!inner.move) return undefined;
+    return async (from, to) => {
+      const result = await inner.move!(from, to);
+      this.evict(from);
+      this.evict(to);
+      return result;
+    };
+  }
+  /** Share links pass straight through (SHARE-SPEC 8). */
+  get sharing(): ShareLinks | undefined {
+    return this.inner.sharing;
+  }
   private evict(path: string): void {
     const hit = this.cache.get(path);
     if (hit) {
@@ -220,12 +326,41 @@ export class SyncService {
   lastBlocked: string[] = [];
   lastHaltKind: Situation["kind"] | null = null;
 
+  // ---- move / share bookkeeping ----
+  /** Set at the end of a clean round; null when the run did not finish. */
+  private runState: RunState | null = null;
+  /** Ops planned across the rounds of the current run. */
+  private runPlanned: Operation[] = [];
+  /**
+   * Some round of the current run hit an auth error, including one the
+   * executor recorded as a failed op without stopping the run. Such a
+   * run skips the share phase (SHARE-SPEC 6.1).
+   */
+  private runAuthFailed = false;
+  private sharePhase: SharePhase | null = null;
+  private lastSharePhaseAt = 0;
+  private shareCarryOver = false;
+  private forceSharePhase = false;
+  private shareRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The marker's "sharing" object vanished (an older device rewrote it). */
+  sharingMarkerLost = false;
+  /** Guard-stopped batches awaiting approval (SHARE-SPEC 6.5). */
+  readonly pendingShareBatches = new Map<ShareBatchKind, ShareDecision[]>();
+  private notifiedBatchSignatures = new Map<ShareBatchKind, string>();
+  /** Dedupe of "same state, no repeat" notices (12.3). */
+  private shareNoticeKeys = new Set<string>();
+  private shareFailureCounts = new Map<string, number>();
+
   constructor(private readonly deps: SyncServiceDeps) {}
 
   /** Stop this service for good (rebuild/disconnect): no new runs start,
    *  and the current loop drains without iterating again (review R5-M1). */
   dispose(): void {
     this.disposed = true;
+    if (this.shareRetryTimer !== null) {
+      clearTimeout(this.shareRetryTimer);
+      this.shareRetryTimer = null;
+    }
   }
 
   /** Resolves when no sync loop and no halt resolution is in flight. */
@@ -502,7 +637,25 @@ export class SyncService {
     try {
       do {
         this.pending = false;
+        const mark = this.deps.renameJournal?.mark() ?? 0;
+        this.runPlanned = [];
+        this.runAuthFailed = false;
         await this.runOnce(reason);
+        const state = this.runState;
+        if (state && !this.disposed && !this.runAuthFailed) {
+          this.deps.renameJournal?.prune(mark, this.runPlanned);
+          // The share phase runs inside the single flight, after the
+          // executor, only for runs that finished cleanly (no halt,
+          // auth error, or stop: SHARE-SPEC 6.1). Its failures never
+          // change the sync's outcome.
+          try {
+            await this.maybeRunSharePhase(state);
+          } catch (err) {
+            this.deps.logger.warn(
+              `share phase failed: ${err instanceof ProviderError ? err.code : err instanceof Error ? err.name : "error"}`,
+            );
+          }
+        }
         // While a halt resolution is in progress (or this service is
         // disposed), do not iterate again: triggers coalesce into the
         // run the resolution itself requests when it finishes, so a
@@ -513,7 +666,606 @@ export class SyncService {
     }
   }
 
+  // ---- note sharing (SHARE-SPEC chapter 6) ----
+
+  private keyOfPath(p: string): string {
+    return this.deps.provider.capabilities.caseInsensitivePaths ? pathKey(p) : normalizePath(p);
+  }
+
+  private shareLinks(): ShareLinks | null {
+    return this.deps.share ? (this.deps.provider.sharing ?? null) : null;
+  }
+
+  private getSharePhase(sharing: ShareLinks): SharePhase {
+    if (!this.sharePhase) {
+      const host = this.deps.share!;
+      this.sharePhase = new SharePhase({
+        sharing,
+        caseInsensitive: this.deps.provider.capabilities.caseInsensitivePaths,
+        readLocal: (p) => this.deps.local.read(p),
+        fileExists: async (p) => (await this.freshRev(p)) !== undefined,
+        writeProps: (p, change) => host.writeProps(p, change),
+        flushNote: (p) => this.deps.flushOpenFile(p),
+        parseYaml: host.parseYaml,
+        logger: this.deps.logger,
+        now: () => new Date(),
+      });
+    }
+    return this.sharePhase;
+  }
+
+  private async freshRev(path: string): Promise<string | undefined> {
+    const provider = this.deps.provider;
+    if (provider.getRev) return provider.getRev(path);
+    try {
+      return (await provider.download(path)).rev ?? "";
+    } catch (err) {
+      if (err instanceof ProviderError && err.code === "not-found") return undefined;
+      throw err;
+    }
+  }
+
+  /** The provider offers share links and the app wired sharing in. */
+  hasSharing(): boolean {
+    return this.shareLinks() !== null;
+  }
+
+  /** Encryption excludes sharing; the settings screen says why (10.3). */
+  shareBlockedByEncryption(): boolean {
+    return this.deps.share?.encryptionEnabled?.() ?? false;
+  }
+
+  /** Whether this device may run the share phase at all (6.1). */
+  shareGateOpen(): boolean {
+    const s = this.deps.settings();
+    return (
+      this.shareLinks() !== null &&
+      s.sharingEnabled &&
+      s.sharingConfirmed &&
+      !s.sharingScopeBlocked &&
+      !this.deps.share?.encryptionEnabled?.()
+    );
+  }
+
+  /** Local notes and remote existence after the run (6.2 steps 2-3). */
+  private shareInputsFrom(state: RunState): {
+    notes: { path: string; hash?: string }[];
+    remoteKeys: Set<string>;
+  } {
+    const touched = new Set<string>();
+    const local = new Map<string, string | undefined>();
+    for (const [p, f] of state.scanFiles) local.set(p, f.hash);
+    const remoteKeys = new Set(state.remote.map((e) => this.keyOfPath(e.path)));
+    for (const op of state.applied) {
+      touched.add(op.path);
+      switch (op.type) {
+        case "download":
+          local.set(op.path, undefined);
+          remoteKeys.add(this.keyOfPath(op.path));
+          break;
+        case "delete-local":
+          local.delete(op.path);
+          remoteKeys.delete(this.keyOfPath(op.path));
+          break;
+        case "delete-remote":
+          remoteKeys.delete(this.keyOfPath(op.path));
+          break;
+        case "move-remote":
+          remoteKeys.delete(this.keyOfPath(op.from));
+          remoteKeys.add(this.keyOfPath(op.path));
+          break;
+        case "upload-new":
+        case "upload-update":
+        case "merge":
+        case "conflict":
+          remoteKeys.add(this.keyOfPath(op.path));
+          break;
+        default:
+          break;
+      }
+    }
+    const notes: { path: string; hash?: string }[] = [];
+    for (const [p, hash] of local) {
+      if (!isShareTarget(p)) continue;
+      notes.push(touched.has(p) || hash === undefined ? { path: p } : { path: p, hash });
+    }
+    return { notes, remoteKeys };
+  }
+
+  private async maybeRunSharePhase(state: RunState): Promise<void> {
+    const host = this.deps.share;
+    const sharing = this.shareLinks();
+    if (!host || !sharing || !this.shareGateOpen()) return;
+    const s = this.deps.settings();
+
+    // A marker change saved while offline goes first, against the
+    // latest marker; while it is pending the phase does not run (12.1).
+    if (s.sharingPendingMarker) {
+      try {
+        const pending = s.sharingPendingMarker;
+        // Applied as a stale change: a pending resume lowers only the
+        // pause it was made for (same generation); a pause raised since
+        // ("revoke all" on any device) is kept (12.1, 12.3).
+        const written = await updateMarkerSharing(this.deps.provider, {}, pending);
+        s.sharingPendingMarker = null;
+        s.sharingLastSeen = written;
+        state.markerSharing = written;
+        await host.saveSettings();
+        if (pending.paused === false && written.paused) host.notify({ type: "pause-kept" });
+      } catch (err) {
+        this.deps.logger.debug(`pending sharing marker change not applied yet (${errName(err)})`);
+        return;
+      }
+    }
+
+    // A sharing object that was there before and is gone now means an
+    // older device rewrote the marker: stop and say so (12.1).
+    if (s.sharingLastSeen && !state.markerSharing) {
+      this.sharingMarkerLost = true;
+      this.noticeOnce("marker-lost", { type: "marker-lost" });
+      return;
+    }
+    this.sharingMarkerLost = false;
+    this.shareNoticeKeys.delete("marker-lost");
+    if (
+      state.markerSharing &&
+      (s.sharingLastSeen?.triggerKey !== state.markerSharing.triggerKey ||
+        !s.sharingLastSeen ||
+        pauseGeneration(s.sharingLastSeen) !== pauseGeneration(state.markerSharing))
+    ) {
+      s.sharingLastSeen = { ...state.markerSharing };
+      await host.saveSettings();
+    }
+    const marker = state.markerSharing ?? DEFAULT_SHARING_MARKER;
+
+    const mdTouched = this.runPlanned.some(
+      (op) =>
+        op.type !== "converge" &&
+        op.type !== "drop-base" &&
+        (isShareTarget(op.path) || (op.type === "move-remote" && isShareTarget(op.from))),
+    );
+    const due =
+      mdTouched ||
+      this.shareCarryOver ||
+      s.sharingFirstRun ||
+      this.forceSharePhase ||
+      Date.now() - this.lastSharePhaseAt >= SHARE_INVENTORY_MS;
+    if (!due) return;
+
+    const { notes, remoteKeys } = this.shareInputsFrom(state);
+    const result = await this.getSharePhase(sharing).run({
+      notes,
+      remoteKeys,
+      triggerKey: marker.triggerKey,
+      paused: marker.paused,
+      approved: new Set(s.sharingApproved),
+      firstRun: s.sharingFirstRun,
+      shouldStop: () => this.disposed,
+    });
+    await this.absorbShareResult(result);
+  }
+
+  private async absorbShareResult(result: SharePhaseResult): Promise<void> {
+    const host = this.deps.share!;
+    const s = this.deps.settings();
+    this.lastSharePhaseAt = Date.now();
+    this.forceSharePhase = false;
+
+    // R8 adoptions (6.7): one notice for the notes whose write succeeded
+    // in this run, sent before any early return below so a run that
+    // stops half-way still reports what it did. No sharingNotified
+    // record: a deferred write is not counted until a later run writes
+    // it, so each adoption is reported exactly once.
+    if (result.adoptedPublished.length > 0) {
+      this.deps.share?.notify({ type: "adopted-published", paths: result.adoptedPublished });
+    }
+    // Fresh receipts (creations, R8 adoptions) go out at once (6.2 step
+    // 7, L3). Set here, before the early returns below, so a run that
+    // stops on auth / missing scope still pushes what it wrote.
+    if (
+      (result.created.length > 0 || result.adoptedPublished.length > 0) &&
+      this.deps.settings().autoSync
+    ) {
+      this.pending = true;
+    }
+
+    if (result.stoppedBy === "missing-scope") {
+      // Stop until a token with the scopes is stored; the settings
+      // screen keeps the reconnect guidance up (9.2).
+      s.sharingScopeBlocked = true;
+      await host.saveSettings();
+      host.notify({ type: "missing-scope" });
+      return;
+    }
+    if (result.stoppedBy === "list-failed" || result.stoppedBy === "auth") {
+      this.shareCarryOver = result.carryOver;
+      this.scheduleShareRetry(result);
+      return;
+    }
+
+    let dirty = false;
+    if (s.sharingFirstRun) {
+      s.sharingFirstRun = false;
+      dirty = true;
+    }
+    const approved = result.approvedRemaining;
+    if (approved.length !== s.sharingApproved.length || approved.some((k, i) => k !== s.sharingApproved[i])) {
+      s.sharingApproved = approved;
+      dirty = true;
+    }
+
+    // Aggregated notices, one per kind per run (12.3).
+    if (result.created.length > 0) host.notify({ type: "created", paths: result.created });
+    if (result.revoked.length > 0) host.notify({ type: "revoked", paths: result.revoked });
+    if (result.unpublished.length > 0) host.notify({ type: "unpublished", paths: result.unpublished });
+
+    // "Same state, no repeat" notices (12.3), remembered in the device
+    // settings so a restart does not repeat them either.
+    const invalidNow = new Set<string>();
+    for (const inv of result.invalid) {
+      const key = `invalid|${this.keyOfPath(inv.path)}|${inv.reason}`;
+      invalidNow.add(key);
+      dirty =
+        this.persistentNoticeOnce(key, { type: "invalid", path: inv.path, reason: inv.reason }) || dirty;
+    }
+    for (const np of result.nonPublic) {
+      // Per link, for good: "only when first found" (9.1).
+      dirty = this.persistentNoticeOnce(`nonpublic|${np.key}`, { type: "non-public", path: np.path }) || dirty;
+    }
+    const unresolvedNow = new Set<string>();
+    const newlyUnresolved: string[] = [];
+    for (const path of result.unresolved) {
+      const key = `unresolved|${this.keyOfPath(path)}`;
+      unresolvedNow.add(key);
+      if (!s.sharingNotified.includes(key)) {
+        s.sharingNotified = [...s.sharingNotified, key].slice(-MAX_NOTIFIED);
+        newlyUnresolved.push(path);
+      }
+    }
+    if (newlyUnresolved.length > 0) {
+      // One aggregated notice for the notes first found this run (12.3).
+      this.deps.share?.notify({ type: "unresolved", paths: newlyUnresolved });
+      dirty = true;
+    }
+    const failedNow = new Set(result.failed.map((f) => this.keyOfPath(f.path)));
+    for (const k of [...this.shareFailureCounts.keys()]) {
+      if (!failedNow.has(k)) this.shareFailureCounts.delete(k);
+    }
+    for (const f of result.failed) {
+      const k = this.keyOfPath(f.path);
+      const n = (this.shareFailureCounts.get(k) ?? 0) + 1;
+      this.shareFailureCounts.set(k, n);
+      if (n >= SHARE_FAILING_AFTER) {
+        dirty = this.persistentNoticeOnce(`failing|${k}`, { type: "failing", path: f.path }) || dirty;
+      }
+    }
+    // A state that ended is forgotten, so its return is reported again.
+    // The invalid list is complete whenever the phase got this far (it
+    // comes from the planning step); the failing list only when no
+    // note was skipped by a halt or the per-run cap.
+    const complete = !result.stoppedBy && !result.carryOver;
+    const kept = s.sharingNotified.filter((k) => {
+      if (k.startsWith("invalid|")) return invalidNow.has(k);
+      if (k.startsWith("unresolved|")) return unresolvedNow.has(k);
+      if (k.startsWith("failing|") && complete) return failedNow.has(k.slice("failing|".length));
+      return true;
+    });
+    if (kept.length !== s.sharingNotified.length) {
+      s.sharingNotified = kept;
+      dirty = true;
+    }
+    if (dirty) await host.saveSettings();
+
+    // Guard-stopped batches: listed in settings, notified once per set.
+    this.recordBatch("create", result.pendingCreate);
+    this.recordBatch("destructive", result.pendingDestructive);
+
+    this.shareCarryOver = result.carryOver;
+    this.scheduleShareRetry(result);
+  }
+
+  private scheduleShareRetry(result: SharePhaseResult): void {
+    if (!result.carryOver || !this.deps.settings().autoSync || this.disposed) return;
+    if (result.retryAfterMs !== undefined) {
+      if (this.shareRetryTimer !== null) return;
+      this.shareRetryTimer = setTimeout(() => {
+        this.shareRetryTimer = null;
+        this.requestSync("share-retry");
+      }, Math.max(1000, result.retryAfterMs));
+    } else {
+      // Cap overflow: the next run can proceed right away (6.5).
+      this.pending = true;
+    }
+  }
+
+  private recordBatch(kind: ShareBatchKind, items: ShareDecision[]): void {
+    if (items.length === 0) {
+      this.pendingShareBatches.delete(kind);
+      this.notifiedBatchSignatures.delete(kind);
+      return;
+    }
+    this.pendingShareBatches.set(kind, items);
+    const signature = items
+      .map((d) => approvalKey(d.action.kind, this.keyOfPath(d.path)))
+      .sort()
+      .join("|");
+    if (this.notifiedBatchSignatures.get(kind) === signature) return;
+    this.notifiedBatchSignatures.set(kind, signature);
+    this.deps.share?.notify({ type: "pending", kind, count: items.length });
+  }
+
+  /**
+   * Notify once per state, remembered in the device settings (12.3).
+   * Returns true when the settings changed (the caller saves them).
+   */
+  private persistentNoticeOnce(key: string, notice: ShareNotice): boolean {
+    const s = this.deps.settings();
+    if (s.sharingNotified.includes(key)) return false;
+    s.sharingNotified = [...s.sharingNotified, key].slice(-MAX_NOTIFIED);
+    this.deps.share?.notify(notice);
+    return true;
+  }
+
+  private noticeOnce(key: string, notice: ShareNotice): void {
+    if (this.shareNoticeKeys.has(key)) return;
+    this.shareNoticeKeys.add(key);
+    this.deps.share?.notify(notice);
+  }
+
+  /**
+   * Run a settings-screen operation inside the single flight, never
+   * alongside a sync or the share phase (SHARE-SPEC 6.6). Returns
+   * null when another exclusive operation is in progress.
+   */
+  private async exclusive<T>(fn: () => Promise<T>, kick = false): Promise<{ value: T } | null> {
+    if (!this.beginResolution()) return null;
+    let acted = false;
+    try {
+      await this.waitForIdle();
+      const value = await fn();
+      acted = kick;
+      return { value };
+    } finally {
+      this.endResolution(acted, "share-settings");
+    }
+  }
+
+  /** Every local note and the remote's files, for an out-of-run inspection. */
+  private async freshShareInputs(): Promise<{
+    notes: { path: string; hash?: string }[];
+    remoteKeys: Set<string>;
+  }> {
+    const settings = this.deps.settings();
+    const stored = await this.deps.baseStore.load();
+    const scan = await this.deps.local.scan(stored ?? emptyBase(), settings.maxFileSizeMb * 1024 * 1024);
+    const remote = (await this.deps.provider.listAll()).filter(
+      (e) => !this.deps.local.isExcludedPath(e.path),
+    );
+    return this.shareInputsFrom({ remote, scanFiles: scan.files, applied: [], markerSharing: null });
+  }
+
+  /** The marker's current sharing object (defaults when absent). */
+  private async currentSharingMarker(): Promise<{ sharing: SharingMarker; present: boolean }> {
+    const read = await readMarker(this.deps.provider);
+    return { sharing: read?.sharing ?? DEFAULT_SHARING_MARKER, present: !!read?.sharing };
+  }
+
+  /**
+   * Evaluate the rules now, without acting: the enable confirmation
+   * (12.2 step 3), the trigger-key change confirmation (12.1) and the
+   * settings list (12.3). `opts.paused` overrides the marker's flag
+   * (the enable flow previews the state after resuming).
+   */
+  async inspectShares(opts: { triggerKey?: string; paused?: boolean } = {}): Promise<
+    | { inspection: ShareInspection; marker: SharingMarker }
+    | null
+  > {
+    const sharing = this.shareLinks();
+    if (!sharing) return null;
+    const r = await this.exclusive(async () => {
+      const { sharing: marker } = await this.currentSharingMarker();
+      const { notes, remoteKeys } = await this.freshShareInputs();
+      const inspection = await this.getSharePhase(sharing).inspect(
+        notes,
+        remoteKeys,
+        opts.triggerKey ?? marker.triggerKey,
+        opts.paused ?? marker.paused,
+      );
+      return { inspection, marker };
+    });
+    return r?.value ?? null;
+  }
+
+  /**
+   * Write a change to the marker's sharing object, or keep it pending
+   * on this device when the write fails (12.1). Exclusive.
+   */
+  /**
+   * `seen` is the marker state the user acted on (the resume flow's
+   * fresh read). A `paused: false` lowers only the pause of that same
+   * generation, both when written now and when kept pending (12.1):
+   * when the marker was paused again since (by any device), the pause
+   * stays, "pause-kept" is notified and the result is "kept". Without
+   * `seen`, an online write is not checked, and a pending one records
+   * the last-seen state.
+   */
+  async setSharingMarker(
+    patch: Partial<SharingMarker>,
+    seen?: SharingMarker,
+  ): Promise<"written" | "kept" | "pending" | "busy"> {
+    const r = await this.exclusive(async () => this.writeSharingMarkerNow(patch, seen), true);
+    return r?.value ?? "busy";
+  }
+
+  private async writeSharingMarkerNow(
+    patch: Partial<SharingMarker>,
+    seen?: SharingMarker,
+  ): Promise<"written" | "kept" | "pending"> {
+    const s = this.deps.settings();
+    try {
+      const pending = s.sharingPendingMarker;
+      const resumes = patch.paused === false && seen ? pauseGeneration(seen) : undefined;
+      const written = await updateMarkerSharing(this.deps.provider, patch, pending, resumes);
+      s.sharingPendingMarker = null;
+      const kept = patch.paused === false && written.paused;
+      if (written.paused && (kept || (pending?.paused === false && patch.paused === undefined))) {
+        this.deps.share?.notify({ type: "pause-kept" });
+      }
+      s.sharingLastSeen = written;
+      this.sharingMarkerLost = false;
+      this.shareNoticeKeys.delete("marker-lost");
+      await this.deps.share?.saveSettings();
+      return kept ? "kept" : "written";
+    } catch (err) {
+      this.deps.logger.info(`sharing marker change kept pending (${errName(err)})`);
+      const next: PendingSharingMarker = { ...(s.sharingPendingMarker ?? {}) };
+      if (patch.triggerKey !== undefined) next.triggerKey = patch.triggerKey;
+      if (patch.paused === true) {
+        next.paused = true;
+        delete next.resumes;
+      } else if (patch.paused === false) {
+        next.paused = false;
+        const base = seen ?? s.sharingLastSeen;
+        if (base) next.resumes = pauseGeneration(base);
+        else delete next.resumes;
+      }
+      s.sharingPendingMarker = Object.keys(next).length > 0 ? next : null;
+      await this.deps.share?.saveSettings();
+      return "pending";
+    }
+  }
+
+  /** Restore a lost sharing object from the values last seen (12.1). */
+  async restoreSharingMarker(): Promise<"written" | "kept" | "pending" | "busy" | "nothing"> {
+    const last = this.deps.settings().sharingLastSeen;
+    if (!last) return "nothing";
+    return this.setSharingMarker({ ...last });
+  }
+
+  /**
+   * "Revoke all" (12.3): raise the vault-wide pause flag FIRST — if it
+   * cannot be written, nothing is revoked (another device would just
+   * recreate the links) — then revoke every managed note's receipt
+   * link (rule R4) and turn sharing off on this device.
+   */
+  async revokeAllShares(): Promise<RevokeAllResult> {
+    const sharing = this.shareLinks();
+    if (!sharing) return { status: "unavailable" };
+    const r = await this.exclusive(async (): Promise<RevokeAllResult> => {
+      const s = this.deps.settings();
+      try {
+        const written = await updateMarkerSharing(this.deps.provider, { paused: true });
+        s.sharingLastSeen = written;
+        // A pending "resume" from before must not lower the pause later.
+        if (s.sharingPendingMarker && "paused" in s.sharingPendingMarker) {
+          const rest = { ...s.sharingPendingMarker };
+          delete rest.paused;
+          delete rest.resumes;
+          s.sharingPendingMarker = Object.keys(rest).length > 0 ? rest : null;
+        }
+        await this.deps.share?.saveSettings();
+      } catch (err) {
+        this.deps.logger.warn(`revoke-all aborted: pause flag not written (${errName(err)})`);
+        return { status: "marker-failed" };
+      }
+      // From here a failure must not be reported as done: the device
+      // keeps its share state (and the caller keeps the token), so the
+      // paused vault's share phase retries the R4 revokes (6.2, 12.3).
+      let result: SharePhaseResult;
+      try {
+        const { sharing: marker } = await this.currentSharingMarker();
+        const { notes, remoteKeys } = await this.freshShareInputs();
+        result = await this.getSharePhase(sharing).run({
+          notes,
+          remoteKeys,
+          triggerKey: marker.triggerKey,
+          paused: true,
+          approved: new Set(),
+          firstRun: false,
+          shouldStop: () => this.disposed,
+        });
+      } catch (err) {
+        this.deps.logger.warn(`revoke-all incomplete: inputs not read (${errName(err)})`);
+        this.shareCarryOver = true;
+        return { status: "incomplete", revoked: 0, remaining: null, reason: errName(err) };
+      }
+      if (result.revoked.length > 0) {
+        this.deps.share?.notify({ type: "revoked", paths: result.revoked });
+      }
+      if (result.unresolved.length > 0) {
+        this.deps.share?.notify({ type: "unresolved", paths: result.unresolved });
+        // Record the once-per-state keys too: the paused phase's later
+        // runs report the same notes through absorbShareResult, and the
+        // state must not be notified twice (12.3).
+        for (const p of result.unresolved) {
+          const key = `unresolved|${this.keyOfPath(p)}`;
+          if (!s.sharingNotified.includes(key)) {
+            s.sharingNotified = [...s.sharingNotified, key].slice(-MAX_NOTIFIED);
+          }
+        }
+      }
+      const revokeFailures = result.failed.filter((f) => f.kind === "revoke").length;
+      if (result.stoppedBy || result.carryOver || revokeFailures > 0 || result.unresolved.length > 0) {
+        const reason =
+          result.stoppedBy ??
+          (result.carryOver ? "rate-limited" : revokeFailures > 0 ? "failed" : "unresolved-receipt");
+        this.deps.logger.warn(`revoke-all incomplete (${reason})`);
+        if (result.stoppedBy === "missing-scope") s.sharingScopeBlocked = true;
+        // Leftover work: the next run's (paused) phase continues it (6.5).
+        this.shareCarryOver = true;
+        await this.deps.share?.saveSettings();
+        return {
+          status: "incomplete",
+          revoked: result.revoked.length,
+          // Unknown when the phase halted before reaching every note.
+          remaining:
+            result.stoppedBy || result.carryOver
+              ? null
+              : revokeFailures + result.unresolved.length,
+          reason,
+        };
+      }
+      clearSharingDeviceState(s);
+      this.pendingShareBatches.clear();
+      await this.deps.share?.saveSettings();
+      return {
+        status: "done",
+        revoked: result.revoked.length,
+        deferred: result.deferredWrites.length,
+      };
+    }, true);
+    return r?.value ?? { status: "busy" };
+  }
+
+  /**
+   * Approve a guard-stopped batch (6.5): its candidates join the
+   * approved set and the phase runs again, re-evaluating each note —
+   * only notes whose action is still the approved one are executed.
+   */
+  async approveShareBatch(kind: ShareBatchKind): Promise<boolean> {
+    const items = this.pendingShareBatches.get(kind);
+    if (!items || items.length === 0) return false;
+    const s = this.deps.settings();
+    const keys = new Set(s.sharingApproved);
+    for (const d of items) keys.add(approvalKey(d.action.kind, this.keyOfPath(d.path)));
+    s.sharingApproved = [...keys];
+    this.pendingShareBatches.delete(kind);
+    await this.deps.share?.saveSettings();
+    this.forceSharePhase = true;
+    this.requestSync("share-approval");
+    return true;
+  }
+
+  /** Run the share phase on the next run even without changes. */
+  requestSharePhase(reason: string): void {
+    this.forceSharePhase = true;
+    this.requestSync(reason);
+  }
+
   private async runOnce(reason: string, replanRound = 0): Promise<void> {
+    // Only a round that reaches its end leaves a state for the share
+    // phase: a halt, error or stop in any round leaves none.
+    this.runState = null;
     if (this.disposed) return;
     // Reset the deferred record at the door of a fresh run, so a
     // halt or error later cannot leave a stale count on the status
@@ -530,6 +1282,12 @@ export class SyncService {
     }
     events.onStatus("syncing");
     logger.debug(`sync started (${reason})`);
+    if (replanRound === 0) {
+      // Version-store retention at the start of a sync session (audit
+      // run-3 C-4). Fire-and-forget: the store throttles itself, and
+      // housekeeping must neither delay nor fail the sync.
+      void this.deps.versions.prune?.().catch(() => {});
+    }
 
     if (!this.deps.provider.capabilities.conditionalWrite) {
       // Without rev-checked writes the engine cannot honor I2; refuse
@@ -720,8 +1478,17 @@ export class SyncService {
         mode,
         { localTotal: scan.files.size, remoteTotal: remote.length },
         { count: settings.massDeletionCount, ratio: settings.massDeletionRatio },
+        // Renames become moves whenever the provider can move
+        // (MOVE-SPEC; D7: regardless of sharing).
+        provider.move
+          ? {
+              caseInsensitive: provider.capabilities.caseInsensitivePaths,
+              hints: this.deps.renameJournal,
+            }
+          : undefined,
       );
       let ops = planned.ops;
+      this.runPlanned.push(...ops);
 
       // A pull-type op on a file that is open in a view which can
       // neither be inspected nor flushed (a canvas) is deferred to
@@ -833,6 +1600,12 @@ export class SyncService {
           this.deps.flushBlockReason?.(op.path) ?? "save-failed",
         );
       }
+      // The executor keeps going past a failed op, so an expired or
+      // revoked token can end a run "cleanly" with auth failures inside.
+      // The share phase must not run on such a run (SHARE-SPEC 6.1).
+      if (report.failed.some((f) => f.error instanceof ProviderError && f.error.code === "auth")) {
+        this.runAuthFailed = true;
+      }
       if (report.applied.length > 0) {
         const appliedKeys = new Set(report.applied.map((o) => pathKey(o.path)));
         this.lastDeferred = this.lastDeferred.filter(
@@ -852,12 +1625,22 @@ export class SyncService {
           : undefined,
       );
 
+      if (!this.disposed) {
+        this.runState = {
+          remote,
+          scanFiles: scan.files,
+          applied: report.applied,
+          markerSharing: markerRead?.sharing ?? null,
+        };
+      }
+
       if (report.needsReplan && replanRound < MAX_REPLAN_ROUNDS && !this.resolving && !this.disposed) {
         logger.debug(`replanning (round ${replanRound + 1})`);
         await this.runOnce("replan", replanRound + 1);
       }
     } catch (err) {
       if (err instanceof ProviderError && err.code === "auth") {
+        this.runAuthFailed = true;
         events.onStatus("auth-required");
         logger.warn("sync stopped: authentication required");
         return;

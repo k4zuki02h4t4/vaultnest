@@ -27,6 +27,8 @@ export interface LocalAdapter {
 /** Where pre-merge versions are kept so a merge can be undone (PLAN.md 9.2). */
 export interface VersionSink {
   save(path: string, side: "local" | "remote", bytes: Uint8Array): Promise<void>;
+  /** Optional housekeeping (age/count/size retention). Called at sync start. */
+  prune?: () => Promise<void>;
 }
 
 export interface ExecutorDeps {
@@ -162,7 +164,179 @@ async function executeOp(
       return download(op, t, deps);
     case "delete-local":
       return deleteLocal(op, t, deps);
-    case "delete-remote": {
+    case "delete-remote":
+      return deleteRemote(op, deps);
+    case "move-remote":
+      return moveRemote(op, t, deps);
+    case "drop-base": {
+      delete deps.base.entries[op.path];
+      return true;
+    }
+    case "converge": {
+      if (!t.local || !t.remote) return false;
+      const bytes = await deps.local.read(op.path);
+      // The cached body must be exactly the content the base hash names:
+      // if the user typed since planning, skip instead of poisoning the
+      // merge base (review H3).
+      if (!bytes || (await sha256Hex(bytes)) !== t.local.hash) return false;
+      await recordBase(deps, op.path, t.local.hash, t.remote.rev, t.local.size, t.local, bytes);
+      return true;
+    }
+    case "conflict":
+      return resolveConflict(op, t, deps);
+    case "merge":
+      return merge(op, t, deps);
+  }
+}
+
+/**
+ * move-remote (review/MOVE-SPEC.md 4): carry a local rename to the
+ * remote as a move, so the remote file keeps its identity. The move
+ * itself has no rev precondition on Dropbox, so the source rev is
+ * re-read first, and the rev the move returns is compared with that
+ * verified freshRev afterwards: a mismatch (a peer edit slipped into
+ * the window) keeps the base entry with its rev unset and replans instead of pairing the
+ * old hash with an unverified rev. A destination clash or a vanished source replans; a
+ * temporary failure fails the op (retried next run); only a definite
+ * refusal falls back to the old upload + delete (MOVE-SPEC 4.2), which
+ * loses the file's identity but never content.
+ */
+async function moveRemote(
+  op: Extract<Operation, { type: "move-remote" }>,
+  t: FileTriplet,
+  deps: ExecutorDeps,
+): Promise<boolean> {
+  if (!t.local) return false;
+  // The old path must still be gone locally, and the new one still
+  // hold what the planner saw.
+  if ((await deps.local.read(op.from)) !== null) return false;
+  const bytes = await deps.local.read(op.path);
+  if (!bytes || (await sha256Hex(bytes)) !== t.local.hash) return false;
+  const oldBase = deps.base.entries[op.from];
+  if (!oldBase) return false;
+
+  if (!deps.provider.move) return fallbackMove(op, t, deps);
+  const freshRev = deps.provider.getRev
+    ? await deps.provider.getRev(op.from)
+    : await deps.provider
+        .download(op.from)
+        .then((g) => g.rev)
+        .catch((err: unknown) => {
+          if (err instanceof ProviderError && err.code === "not-found") return undefined;
+          throw err;
+        });
+  if (freshRev === undefined) return false;
+  if (op.expectRev !== undefined && freshRev !== op.expectRev) return false;
+
+  let moved: { rev?: string };
+  try {
+    moved = await deps.provider.move(op.from, op.path);
+  } catch (err) {
+    if (
+      err instanceof ProviderError &&
+      (err.code === "not-found" || err.code === "already-exists" || err.code === "conflict")
+    ) {
+      return false;
+    }
+    // Only a definite refusal by the provider (e.g. a case-only rename
+    // move_v2 does not accept) falls back. Anything that may succeed
+    // on a retry — auth, rate limit, 5xx, too_many_write_operations, a
+    // network exception — fails the op instead, so the next run tries
+    // the move again rather than losing the file's identity and its
+    // shared link (MOVE-SPEC 4.2, D1).
+    if (!(err instanceof ProviderError) || err.code !== "unknown") throw err;
+    deps.logger.warn(`move failed, falling back to upload + delete: ${op.from} -> ${op.path}: ${String(err)}`);
+    return fallbackMove(op, t, deps);
+  }
+
+  // The move has no rev precondition: a peer edit landing between the
+  // rev read above and the move would travel to the new path. Verify
+  // the rev the move left behind before pairing it with the old hash.
+  // (Nothing in the base is mutated until this is settled.)
+  let movedRev = moved.rev;
+  if (movedRev === undefined && deps.provider.getRev) {
+    try {
+      movedRev = await deps.provider.getRev(op.path);
+    } catch (err) {
+      if (!(err instanceof ProviderError && err.code === "not-found")) throw err;
+    }
+  }
+  if (movedRev !== undefined && movedRev !== freshRev) {
+    // Keep the entry at the new path with its rev unset (like the
+    // unverified branch below): the next session re-hashes the remote
+    // instead of trusting the old hash, so an unchanged local file
+    // becomes a clean download and an edited one can still three-way
+    // merge from oldBase.cachedBody. The old hash is never paired with
+    // the peer's rev.
+    delete deps.base.entries[op.from];
+    deps.base.entries[op.path] = { ...oldBase, rev: undefined, mtime: undefined };
+    await deps.commitBase(deps.base);
+    deps.logger.warn(
+      `move raced a remote change, base entry dropped for a replan: ${op.from} -> ${op.path}`,
+    );
+    return false;
+  }
+  if (movedRev === undefined) {
+    // The pairing cannot be verified: never trust it with a rev.
+    delete deps.base.entries[op.from];
+    if (t.local.hash !== oldBase.hash) {
+      deps.base.entries[op.path] = { ...oldBase, rev: undefined, mtime: undefined };
+      await deps.commitBase(deps.base);
+      return false;
+    }
+    await recordBase(deps, op.path, oldBase.hash, undefined, bytes.byteLength, t.local, bytes);
+    deps.logger.debug(`moved (rev unverified): ${op.from} -> ${op.path}`);
+    return true;
+  }
+
+  // The remote now holds the OLD content under the new path: record
+  // exactly that, so an interruption below leaves a consistent base
+  // (the next plan sees a plain local edit).
+  delete deps.base.entries[op.from];
+  deps.base.entries[op.path] = {
+    ...oldBase,
+    rev: movedRev,
+    mtime: undefined,
+  };
+  await deps.commitBase(deps.base);
+
+  if (t.local.hash !== oldBase.hash) {
+    // Renamed, then edited before the sync: upload the edit on top.
+    const stored = await deps.transform.encode(bytes);
+    const result = await deps.provider.upload(op.path, stored, {
+      mode: "match",
+      rev: movedRev,
+    });
+    await recordBase(deps, op.path, t.local.hash, result.rev, bytes.byteLength, t.local, bytes);
+  } else {
+    await recordBase(deps, op.path, oldBase.hash, movedRev, bytes.byteLength, t.local, bytes);
+  }
+  deps.logger.debug(`moved: ${op.from} -> ${op.path}`);
+  return true;
+}
+
+/** The pre-0.4.0 behavior for a rename: upload the new path, delete the old. */
+async function fallbackMove(
+  op: Extract<Operation, { type: "move-remote" }>,
+  t: FileTriplet,
+  deps: ExecutorDeps,
+): Promise<boolean> {
+  const uploaded = await upload(
+    { type: "upload-new", path: op.path },
+    t,
+    deps,
+    { mode: "create" },
+  );
+  if (!uploaded) return false;
+  await deps.commitBase(deps.base);
+  return deleteRemote({ type: "delete-remote", path: op.from, expectRev: op.expectRev }, deps);
+}
+
+async function deleteRemote(
+  op: Extract<Operation, { type: "delete-remote" }>,
+  deps: ExecutorDeps,
+): Promise<boolean> {
+  {
       // Re-check: if the user recreated the file since planning, keep it
       // and let the next plan decide (nothing is lost either way).
       if ((await deps.local.read(op.path)) !== null) return false;
@@ -220,25 +394,6 @@ async function executeOp(
       await deps.provider.delete(op.path, op.expectRev);
       delete deps.base.entries[op.path];
       return true;
-    }
-    case "drop-base": {
-      delete deps.base.entries[op.path];
-      return true;
-    }
-    case "converge": {
-      if (!t.local || !t.remote) return false;
-      const bytes = await deps.local.read(op.path);
-      // The cached body must be exactly the content the base hash names:
-      // if the user typed since planning, skip instead of poisoning the
-      // merge base (review H3).
-      if (!bytes || (await sha256Hex(bytes)) !== t.local.hash) return false;
-      await recordBase(deps, op.path, t.local.hash, t.remote.rev, t.local.size, t.local, bytes);
-      return true;
-    }
-    case "conflict":
-      return resolveConflict(op, t, deps);
-    case "merge":
-      return merge(op, t, deps);
   }
 }
 
