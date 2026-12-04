@@ -4,6 +4,7 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "esbuild": "^0.27.0",
+    "eslint-plugin-obsidianmd": "^0.6.0",
     "fake-indexeddb": "^6.2.8",
     "obsidian": "^1.14.4",
     "typescript": "^5.7.0",
