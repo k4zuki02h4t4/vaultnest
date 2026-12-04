@@ -120,41 +120,81 @@ describe("SHARE-SPEC 4.1: publish interpretation (every row)", () => {
   });
 });
 
-describe("SHARE-SPEC 4.2: share-url interpretation", () => {
+describe("SHARE-SPEC 4.2: sharelink interpretation", () => {
   it("same link id and rlkey with a different name segment is the same link", () => {
     expect(dropboxLinkKeyOf(URL_A)).toBe(dropboxLinkKeyOf(URL_A_RENAMED));
     expect(dropboxLinkKeyOf(URL_A)).not.toBe(dropboxLinkKeyOf(URL_B));
   });
 
-  it("reads a valid share-url as the receipt and keeps the string as written", () => {
-    const p = props(`---\npublish: true\nshare-url: "${URL_A}"\n---\n`);
-    expect(p.shareUrl).toBe(URL_A);
+  it("reads a valid sharelink as the receipt and keeps the string as written", () => {
+    const p = props(`---\npublish: true\nsharelink: "${URL_A}"\n---\n`);
+    expect(p.shareLink).toBe(URL_A);
     expect(p.shareKey).toBe("abc123:key1");
   });
 
   it.each([
-    ["not a string", "share-url: 42"],
-    ["not a dropbox link", 'share-url: "https://example.com/scl/fi/abc/x?rlkey=1"'],
-    ["no rlkey", 'share-url: "https://www.dropbox.com/scl/fi/abc/x.md"'],
-    ["old-style link", 'share-url: "https://www.dropbox.com/s/abc/x.md?dl=0"'],
-    ["http", 'share-url: "http://www.dropbox.com/scl/fi/abc/x.md?rlkey=k"'],
-    ["empty", "share-url:"],
-  ])("an unparseable value counts as no share-url (%s)", (_label, line) => {
+    ["not a string", "sharelink: 42"],
+    ["not a dropbox link", 'sharelink: "https://example.com/scl/fi/abc/x?rlkey=1"'],
+    ["no rlkey", 'sharelink: "https://www.dropbox.com/scl/fi/abc/x.md"'],
+    ["old-style link", 'sharelink: "https://www.dropbox.com/s/abc/x.md?dl=0"'],
+    ["http", 'sharelink: "http://www.dropbox.com/scl/fi/abc/x.md?rlkey=k"'],
+    ["empty", "sharelink:"],
+  ])("an unparseable value counts as no sharelink (%s)", (_label, line) => {
     const p = props(`---\npublish: true\n${line}\n---\n`);
-    expect(p.shareUrl).toBeNull();
+    expect(p.shareLink).toBeNull();
     expect(p.shareKey).toBeNull();
   });
 
   it("collects case variants for removal; the exact key wins", () => {
-    const p = props(`---\nshare-url: "${URL_A}"\nShare-URL: "${URL_B}"\n---\n`);
+    const p = props(`---\nsharelink: "${URL_A}"\nShareLink: "${URL_B}"\n---\n`);
     expect(p.shareKey).toBe("abc123:key1");
-    expect(p.shareUrlVariants).toEqual(["Share-URL"]);
+    expect(p.shareLinkVariants).toEqual(["ShareLink"]);
   });
 
   it("a lone case variant is read as the property", () => {
-    const p = props(`---\nShare-Url: "${URL_B}"\n---\n`);
+    const p = props(`---\nSHARELINK: "${URL_B}"\n---\n`);
     expect(p.shareKey).toBe("zzz999:key2");
-    expect(p.shareUrlVariants).toEqual(["Share-Url"]);
+    expect(p.shareLinkVariants).toEqual(["SHARELINK"]);
+  });
+
+  // The property was renamed from share-url to sharelink on 2026-12-05.
+  // 0.4.0 never shipped with the old name, so there is no migration:
+  // a note carrying only share-url has no receipt.
+  it("the old share-url name is dead: it is no receipt, no variant, and is never written", () => {
+    const p = props(`---\npublish: true\nshare-url: "${URL_A}"\n---\n`);
+    expect(p.shareLink).toBeNull();
+    expect(p.shareKey).toBeNull();
+    expect(p.shareLinkVariants).toEqual([]);
+
+    const fm: Record<string, unknown> = { publish: true, "share-url": URL_A };
+    applySharePropsChange(fm, { shareLink: URL_B, dropKeys: [] });
+    expect(fm["sharelink"]).toBe(URL_B);
+    // Untouched, not migrated and not removed; and no new share-url key appears.
+    expect(fm["share-url"]).toBe(URL_A);
+    const fresh: Record<string, unknown> = { publish: true };
+    applySharePropsChange(fresh, { shareLink: URL_B, dropKeys: [] });
+    expect(Object.keys(fresh)).not.toContain("share-url");
+    applySharePropsChange(fresh, { shareLink: null, dropKeys: [] });
+    expect(Object.keys(fresh)).toEqual(["publish"]);
+  });
+
+  it("the old share-url name survives a delete: untouched, and no sharelink key is created", () => {
+    const fm: Record<string, unknown> = { publish: true, "share-url": URL_A };
+    applySharePropsChange(fm, { shareLink: null, dropKeys: [] });
+    expect(fm["share-url"]).toBe(URL_A);
+    expect(Object.keys(fm)).not.toContain("sharelink");
+    expect(fm).toEqual({ publish: true, "share-url": URL_A });
+  });
+
+  it("broken YAML that mentions only share-url is not reported through the mentions path", () => {
+    const old = props("---\nshare-url: x\ntitle: [x\n---\n");
+    expect(old.publish).toBe("absent");
+    expect(old.invalidReason).toBeUndefined();
+    expect(old.unparseable).toBe(true);
+    // The current key, in the same broken shape, is reported.
+    const current = props("---\nsharelink: x\ntitle: [x\n---\n");
+    expect(current.publish).toBe("invalid");
+    expect(current.invalidReason).toBe("yaml");
   });
 });
 
@@ -294,39 +334,39 @@ describe("SHARE-SPEC 12.1: trigger key validation", () => {
 describe("SHARE-SPEC 6.7: writing publish: true (R8)", () => {
   it("adds the key when it is absent, after the existing properties", () => {
     const fm: Record<string, unknown> = { title: "t", tags: ["a"] };
-    applySharePropsChange(fm, { shareUrl: URL_A, dropKeys: [], publishTrueKey: "publish" });
-    expect(fm).toEqual({ title: "t", tags: ["a"], "share-url": URL_A, publish: true });
-    expect(Object.keys(fm)).toEqual(["title", "tags", "share-url", "publish"]);
+    applySharePropsChange(fm, { shareLink: URL_A, dropKeys: [], publishTrueKey: "publish" });
+    expect(fm).toEqual({ title: "t", tags: ["a"], "sharelink": URL_A, publish: true });
+    expect(Object.keys(fm)).toEqual(["title", "tags", "sharelink", "publish"]);
   });
 
   it.each([false, 0, "no", "off", "false", null, "", "0"])(
     "overwrites %j with a boolean true, in place",
     (old) => {
       const fm: Record<string, unknown> = { publish: old, title: "t" };
-      applySharePropsChange(fm, { shareUrl: URL_A, dropKeys: [], publishTrueKey: "publish" });
+      applySharePropsChange(fm, { shareLink: URL_A, dropKeys: [], publishTrueKey: "publish" });
       expect(fm["publish"]).toBe(true);
-      expect(Object.keys(fm)).toEqual(["publish", "title", "share-url"]);
+      expect(Object.keys(fm)).toEqual(["publish", "title", "sharelink"]);
     },
   );
 
   it("keeps the note's own spelling of the key and does not add a second one", () => {
     const fm: Record<string, unknown> = { Publish: false };
-    applySharePropsChange(fm, { shareUrl: URL_A, dropKeys: [], publishTrueKey: "Publish" });
-    expect(fm).toEqual({ Publish: true, "share-url": URL_A });
+    applySharePropsChange(fm, { shareLink: URL_A, dropKeys: [], publishTrueKey: "Publish" });
+    expect(fm).toEqual({ Publish: true, "sharelink": URL_A });
   });
 
-  it("writes share-url in the same change and removes its case variants", () => {
-    const fm: Record<string, unknown> = { "Share-URL": "x", publish: false };
-    applySharePropsChange(fm, { shareUrl: URL_A, dropKeys: ["Share-URL"], publishTrueKey: "publish" });
-    expect(fm).toEqual({ publish: true, "share-url": URL_A });
+  it("writes sharelink in the same change and removes its case variants", () => {
+    const fm: Record<string, unknown> = { "ShareLink": "x", publish: false };
+    applySharePropsChange(fm, { shareLink: URL_A, dropKeys: ["ShareLink"], publishTrueKey: "publish" });
+    expect(fm).toEqual({ publish: true, "sharelink": URL_A });
   });
 
   it("leaves publish alone without the instruction (R6/R7 adoption), and R7 still writes false", () => {
     const keep: Record<string, unknown> = { publish: true };
-    applySharePropsChange(keep, { shareUrl: URL_A, dropKeys: [] });
-    expect(keep).toEqual({ publish: true, "share-url": URL_A });
-    const off: Record<string, unknown> = { publish: true, "share-url": URL_A };
-    applySharePropsChange(off, { shareUrl: null, dropKeys: [], unpublishKey: "publish" });
+    applySharePropsChange(keep, { shareLink: URL_A, dropKeys: [] });
+    expect(keep).toEqual({ publish: true, "sharelink": URL_A });
+    const off: Record<string, unknown> = { publish: true, "sharelink": URL_A };
+    applySharePropsChange(off, { shareLink: null, dropKeys: [], unpublishKey: "publish" });
     expect(off).toEqual({ publish: false });
   });
 });

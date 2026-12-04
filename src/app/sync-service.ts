@@ -175,7 +175,7 @@ export type RevokeAllResult =
 export interface ShareHost {
   /** Obsidian's YAML parser (parseYaml) in the app. */
   parseYaml: YamlParser;
-  /** Write share-url / publish through processFrontMatter (SHARE-SPEC 4.2). */
+  /** Write sharelink / publish through processFrontMatter (SHARE-SPEC 4.2). */
   writeProps(path: string, change: SharePropsChange): Promise<WriteOutcome>;
   notify(notice: ShareNotice): void;
   /** Persist the (mutated) settings object. */

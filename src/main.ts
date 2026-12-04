@@ -494,7 +494,7 @@ export default class VaultNestPlugin extends Plugin {
   }
 
   /**
-   * Write share-url / publish (SHARE-SPEC 4.2) with Obsidian's
+   * Write sharelink / publish (SHARE-SPEC 4.2) with Obsidian's
    * processFrontMatter. An open view is made to save first — the same
    * "flush, then write" path sync uses — and a view that cannot be
    * saved defers the write to a later run.

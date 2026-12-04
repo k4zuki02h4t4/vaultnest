@@ -84,7 +84,7 @@ export interface SharePhaseResult {
   /** Approval entries still pending after this run. */
   approvedRemaining: string[];
   /**
-   * Paused runs only: notes with a live own link whose share-url could
+   * Paused runs only: notes with a live own link whose sharelink could
    * not be resolved to one receipt (case-variant keys only, or broken
    * frontmatter that mentions the keys). Their links were not revoked.
    */
@@ -94,7 +94,7 @@ export interface SharePhaseResult {
 export interface ShareInspection {
   decisions: ShareDecision[];
   links: ShareLink[];
-  /** Paths of managed notes (publish true, or a usable share-url). */
+  /** Paths of managed notes (publish true, or a usable sharelink). */
   managed: Set<string>;
   props: Map<string, ShareProps>;
   /** The planner's input per note path (reality A/B as planned). */
@@ -246,10 +246,10 @@ export class SharePhase {
       for (const note of inspection.inputs.values()) {
         if (note.shareKey !== null) continue;
         if (!note.links.some((l) => !isExpired(l, now))) continue;
-        const variants = props.get(note.path)?.shareUrlVariants ?? [];
+        const variants = props.get(note.path)?.shareLinkVariants ?? [];
         // "invalid" counts only for unparseable frontmatter (a receipt may
         // exist in the text but cannot be read); a type-invalid publish
-        // value with no share-url is not plugin-managed.
+        // value with no sharelink is not plugin-managed.
         if (
           note.publish === "T" ||
           (note.publish === "invalid" && note.unparseable === true) ||
@@ -385,9 +385,9 @@ export class SharePhase {
 
     // Revoke guard: R5 revokes plus R7 rewrites, plus the revokes the
     // remove-url re-check discovered; population = managed notes with a
-    // share-url. The population comes from the notes, not from the
+    // sharelink. The population comes from the notes, not from the
     // listing, so a listing that wrongly comes back short cannot shrink
-    // it: every R7 candidate has a share-url, so it counts both in the
+    // it: every R7 candidate has a sharelink, so it counts both in the
     // batch and in the population, and a mass rewrite trips the ratio.
     // A short listing hiding live links behind many receipts is the same
     // hazard, so those discovered revokes join the same batch. R4 is
@@ -407,7 +407,7 @@ export class SharePhase {
 
     // Creation and adoption re-read the note right before acting: the
     // plan's props may come from the hash-keyed cache, and the user may
-    // have edited the note since (publish turned off, a share-url
+    // have edited the note since (publish turned off, a sharelink
     // pasted). The provider side is taken as planned — these are not
     // destructive — so only the note's own change can cancel the action.
     const recheckNote = async (d: ShareDecision): Promise<ShareProps | null> => {
@@ -440,7 +440,7 @@ export class SharePhase {
       }
       return true;
     };
-    const dropKeysOf = (path: string): string[] => props.get(path)?.shareUrlVariants ?? [];
+    const dropKeysOf = (path: string): string[] => props.get(path)?.shareLinkVariants ?? [];
 
     // R4 and R5 revokes, R7 rewrites.
     for (const d of [...pausedRevokes, ...destructiveToRun]) {
@@ -450,17 +450,17 @@ export class SharePhase {
         if (!checked) continue;
         const action = checked.action;
         if (action.kind === "revoke") {
-          // share-url goes only after the revoke succeeded: a throw here
+          // sharelink goes only after the revoke succeeded: a throw here
           // skips the write (an already-gone link is success inside the
           // provider). Dropping the receipt first would let R8 adopt the
           // still-live link and flip publish back to true.
           await this.deps.sharing.revokeLink(action.link);
           result.revoked.push(d.path);
-          await write(d.path, { shareUrl: null, dropKeys: dropKeysOf(d.path) });
+          await write(d.path, { shareLink: null, dropKeys: dropKeysOf(d.path) });
         } else if (action.kind === "unpublish") {
           const key = props.get(d.path)?.publishKey;
           if (!key) continue;
-          if (await write(d.path, { shareUrl: null, dropKeys: dropKeysOf(d.path), unpublishKey: key })) {
+          if (await write(d.path, { shareLink: null, dropKeys: dropKeysOf(d.path), unpublishKey: key })) {
             result.unpublished.push(d.path);
           }
         }
@@ -469,30 +469,30 @@ export class SharePhase {
       }
     }
 
-    // Stale receipts: delete share-url only, after the same fresh look
+    // Stale receipts: delete sharelink only, after the same fresh look
     // as a revoke (6.2 step 5). A short listing can make a live link
-    // look gone; deleting share-url then would leave an untracked live
+    // look gone; deleting sharelink then would leave an untracked live
     // link for R8 to adopt, flipping publish to true. A link found at
-    // re-check is revoked first; share-url goes only after that.
+    // re-check is revoked first; sharelink goes only after that.
     for (const d of removals) {
       if (stopNow()) break;
       const r = checkedRemovals.get(d.path);
       if (!r) continue;
       // Over the guard and not approved: the note stays untouched, with
-      // its share-url, until the user approves the batch.
+      // its sharelink, until the user approves the batch.
       if (blockedDiscovered.has(d.path)) continue;
       try {
         if (r.action.kind === "revoke") {
           await this.deps.sharing.revokeLink(r.action.link);
           result.revoked.push(d.path);
-          await write(d.path, { shareUrl: null, dropKeys: dropKeysOf(d.path) });
+          await write(d.path, { shareLink: null, dropKeys: dropKeysOf(d.path) });
           continue;
         }
         if (r.action.kind !== "remove-url") {
           this.deps.logger.debug(`share re-check disagrees; left alone this run: ${d.path}`);
           continue;
         }
-        if (await write(d.path, { shareUrl: null, dropKeys: dropKeysOf(d.path) })) {
+        if (await write(d.path, { shareLink: null, dropKeys: dropKeysOf(d.path) })) {
           result.removedUrl.push(d.path);
         }
       } catch (err) {
@@ -508,7 +508,7 @@ export class SharePhase {
       try {
         const fresh = await recheckNote(d);
         if (!fresh) continue;
-        if (await write(d.path, { shareUrl: link.url, dropKeys: fresh.shareUrlVariants })) {
+        if (await write(d.path, { shareLink: link.url, dropKeys: fresh.shareLinkVariants })) {
           result.adopted.push(d.path);
         }
         if (link.audience !== "public") result.nonPublic.push({ path: d.path, key: link.key });
@@ -535,7 +535,7 @@ export class SharePhase {
         if (link.audience !== "public") result.nonPublic.push({ path: d.path, key: link.key });
         // Written back at once, so other devices see the receipt as
         // soon as possible (6.2 step 7, L3).
-        await write(d.path, { shareUrl: link.url, dropKeys: fresh.shareUrlVariants });
+        await write(d.path, { shareLink: link.url, dropKeys: fresh.shareLinkVariants });
       } catch (err) {
         handleProviderError(d, err);
       }
@@ -568,8 +568,8 @@ export class SharePhase {
         const link = checked.action.link;
         const p = checked.props;
         const written = await write(d.path, {
-          shareUrl: link.url,
-          dropKeys: p.shareUrlVariants,
+          shareLink: link.url,
+          dropKeys: p.shareLinkVariants,
           publishTrueKey: p.publishKey ?? input.triggerKey,
         });
         if (link.audience !== "public") result.nonPublic.push({ path: d.path, key: link.key });

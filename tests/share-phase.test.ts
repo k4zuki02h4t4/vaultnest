@@ -101,7 +101,7 @@ async function publishedNote(path = "n.md"): Promise<{ provider: MemoryProvider;
   d.adapter.put("keep.md", "unrelated\n");
   d.adapter.put(path, note({ publish: true }));
   await sync(d);
-  const url = fm(d, path)["share-url"] as string;
+  const url = fm(d, path)["sharelink"] as string;
   expect(typeof url).toBe("string");
   d.notices.length = 0;
   return { provider, d, url };
@@ -188,11 +188,11 @@ describe("MemoryProvider sharing fake reproduces the verified Dropbox behavior (
 });
 
 describe("the owner's cases through the sync service", () => {
-  it("case 1: publish true -> a link is created, share-url written, and pushed out at once", async () => {
+  it("case 1: publish true -> a link is created, sharelink written, and pushed out at once", async () => {
     const { provider, d, url } = await publishedNote();
     expect(provider.linksOf("n.md").map((l) => l.key)).toEqual([keyOf(provider, url)]);
     // The receipt reached the remote in the same sync (6.2 step 7, L3).
-    expect(remoteText(provider, "n.md")).toContain("share-url");
+    expect(remoteText(provider, "n.md")).toContain("sharelink");
     // Convergence: the next run does nothing.
     await sync(d);
     expect(provider.sharingCalls["ensureLink"]).toBe(1);
@@ -222,9 +222,9 @@ describe("the owner's cases through the sync service", () => {
   it.each([
     ["false", false],
     ["empty", undefined],
-  ])("case 2: publish %s -> the link is revoked, share-url removed, publish left as written", async (_l, value) => {
+  ])("case 2: publish %s -> the link is revoked, sharelink removed, publish left as written", async (_l, value) => {
     const { provider, d, url } = await publishedNote();
-    d.adapter.put("n.md", note({ publish: value, "share-url": url }));
+    d.adapter.put("n.md", note({ publish: value, "sharelink": url }));
     await sync(d);
     expect(provider.linksOf("n.md")).toEqual([]);
     expect(fm(d, "n.md")).toEqual({ publish: value === undefined ? null : false });
@@ -248,7 +248,7 @@ describe("the owner's cases through the sync service", () => {
     await sync(d);
     const links = provider.linksOf("n.md");
     expect(links).toHaveLength(1);
-    expect(fm(d, "n.md")).toEqual({ publish: value, "share-url": links[0]!.url });
+    expect(fm(d, "n.md")).toEqual({ publish: value, "sharelink": links[0]!.url });
     expect(ofType(d, "invalid")).toEqual([]);
   });
 
@@ -264,7 +264,7 @@ describe("the owner's cases through the sync service", () => {
     ['string "0"', "0"],
   ])("case 2 with publish %s: the link is revoked, publish left as written", async (_l, value) => {
     const { provider, d, url } = await publishedNote();
-    d.adapter.put("n.md", note({ publish: value, "share-url": url }));
+    d.adapter.put("n.md", note({ publish: value, "sharelink": url }));
     await sync(d);
     expect(provider.linksOf("n.md")).toEqual([]);
     expect(fm(d, "n.md")).toEqual({ publish: value });
@@ -285,7 +285,7 @@ describe("the owner's cases through the sync service", () => {
     expect(ofType(d, "invalid")).toEqual([{ type: "invalid", path: "n.md", reason: "type" }]);
   });
 
-  it("case 3: link deleted in Dropbox -> publish false, share-url removed, nothing recreated", async () => {
+  it("case 3: link deleted in Dropbox -> publish false, sharelink removed, nothing recreated", async () => {
     const { provider, d } = await publishedNote();
     provider.removeLinks("n.md");
     await sync(d);
@@ -294,7 +294,7 @@ describe("the owner's cases through the sync service", () => {
     await sync(d);
     expect(provider.linksOf("n.md")).toEqual([]);
     expect(provider.sharingCalls["ensureLink"]).toBe(1);
-    expect(remoteText(provider, "n.md")).not.toContain("share-url");
+    expect(remoteText(provider, "n.md")).not.toContain("sharelink");
   });
 
   it("case 4: trashed and restored before any sync -> nothing changes", async () => {
@@ -302,7 +302,7 @@ describe("the owner's cases through the sync service", () => {
     provider.trashFile("n.md");
     provider.restore("n.md");
     await sync(d);
-    expect(fm(d, "n.md")).toEqual({ publish: true, "share-url": url });
+    expect(fm(d, "n.md")).toEqual({ publish: true, "sharelink": url });
     expect(provider.linksOf("n.md").map((l) => l.url)).toEqual([url]);
     expect(d.notices).toEqual([]);
   });
@@ -315,13 +315,13 @@ describe("the owner's cases through the sync service", () => {
     expect(d.notices).toEqual([]);
     provider.restore("n.md");
     await sync(d);
-    expect(fm(d, "n.md")).toEqual({ publish: true, "share-url": url });
+    expect(fm(d, "n.md")).toEqual({ publish: true, "sharelink": url });
     expect(provider.linksOf("n.md").map((l) => l.url)).toEqual([url]);
     expect(ofType(d, "unpublished")).toEqual([]);
     expect(provider.sharingCalls["ensureLink"]).toBe(1);
   });
 
-  it("case 5: renamed in Obsidian -> the engine moves the file and share-url stays as written", async () => {
+  it("case 5: renamed in Obsidian -> the engine moves the file and sharelink stays as written", async () => {
     const { provider, d, url } = await publishedNote("012.md");
     const before = provider.linksOf("012.md")[0]!;
     const f = d.adapter.files.get("012.md")!;
@@ -334,7 +334,7 @@ describe("the owner's cases through the sync service", () => {
     expect(after.map((l) => l.key)).toEqual([before.key]);
     expect(after[0]!.url).toContain("345.md");
     // Not rewritten even though the URL's name segment differs now.
-    expect(fm(d, "345.md")).toEqual({ publish: true, "share-url": url });
+    expect(fm(d, "345.md")).toEqual({ publish: true, "sharelink": url });
     expect(url).toContain("012.md");
     expect(d.notices).toEqual([]);
   });
@@ -343,7 +343,7 @@ describe("the owner's cases through the sync service", () => {
     const { provider, d, url } = await publishedNote("012.md");
     provider.rename("012.md", "345.md");
     await sync(d);
-    expect(fm(d, "345.md")).toEqual({ publish: true, "share-url": url });
+    expect(fm(d, "345.md")).toEqual({ publish: true, "sharelink": url });
     expect(d.notices).toEqual([]);
   });
 });
@@ -363,12 +363,12 @@ describe("the receipt model's other rows through the sync service", () => {
     expect(ofType(d, "unpublished")).toEqual([{ type: "unpublished", paths: ["345.md"] }]);
   });
 
-  it("D4: a duplicate with share-url is unpublished; the original's link stays", async () => {
+  it("D4: a duplicate with sharelink is unpublished; the original's link stays", async () => {
     const { provider, d, url } = await publishedNote();
-    d.adapter.put("copy.md", note({ publish: true, "share-url": url }, "a copy\n"));
+    d.adapter.put("copy.md", note({ publish: true, "sharelink": url }, "a copy\n"));
     await sync(d);
     expect(fm(d, "copy.md")).toEqual({ publish: false });
-    expect(fm(d, "n.md")).toEqual({ publish: true, "share-url": url });
+    expect(fm(d, "n.md")).toEqual({ publish: true, "sharelink": url });
     expect(provider.linksOf("n.md").map((l) => l.url)).toEqual([url]);
     expect(provider.sharingCalls["revokeLink"] ?? 0).toBe(0);
   });
@@ -378,7 +378,7 @@ describe("the receipt model's other rows through the sync service", () => {
     provider.removeLinks("n.md");
     const y = provider.addLink("n.md");
     await sync(d);
-    expect(fm(d, "n.md")).toEqual({ publish: true, "share-url": y.url });
+    expect(fm(d, "n.md")).toEqual({ publish: true, "sharelink": y.url });
     expect(ofType(d, "unpublished")).toEqual([]);
   });
 
@@ -387,10 +387,10 @@ describe("the receipt model's other rows through the sync service", () => {
     const d = device(provider);
     d.adapter.put("n.md", note({ publish: true }));
     await sync(d); // uploaded and linked
-    const url = fm(d, "n.md")["share-url"] as string;
+    const url = fm(d, "n.md")["sharelink"] as string;
     const id = provider.peek("n.md")!.id;
     provider.addLink("n.md", { access: "editor" });
-    d.adapter.put("n.md", note({ publish: false, "share-url": url }));
+    d.adapter.put("n.md", note({ publish: false, "sharelink": url }));
     await sync(d);
     const remaining = provider.links.get(id) ?? [];
     expect(remaining.map((l) => l.access)).toEqual(["editor"]);
@@ -405,7 +405,7 @@ describe("the receipt model's other rows through the sync service", () => {
     d.adapter.put("n.md", note({ publish: true }));
     await sync(d);
     expect(provider.linksOf("n.md")).toHaveLength(1);
-    expect(keyOf(provider, fm(d, "n.md")["share-url"] as string)).toBe(provider.linksOf("n.md")[0]!.key);
+    expect(keyOf(provider, fm(d, "n.md")["sharelink"] as string)).toBe(provider.linksOf("n.md")[0]!.key);
   });
 
   it("an unmanaged note's link added in Dropbox is adopted (case 6, R8; was: left alone)", async () => {
@@ -416,7 +416,7 @@ describe("the receipt model's other rows through the sync service", () => {
     const added = provider.addLink("n.md");
     await sync(d);
     expect(provider.linksOf("n.md")).toHaveLength(1);
-    expect(fm(d, "n.md")).toEqual({ title: "x", publish: true, "share-url": added.url });
+    expect(fm(d, "n.md")).toEqual({ title: "x", publish: true, "sharelink": added.url });
   });
 
   it("R2: a wrong-typed publish is reported once and left alone", async () => {
@@ -462,7 +462,7 @@ describe("the receipt model's other rows through the sync service", () => {
     d.adapter.put("n.md", note({ publish: true }));
     const restarted = device(provider, { restartOf: d });
     await sync(restarted);
-    expect(typeof fm(restarted, "n.md")["share-url"]).toBe("string");
+    expect(typeof fm(restarted, "n.md")["sharelink"]).toBe("string");
     expect(ofType(restarted, "non-public")).toEqual([]);
   });
 
@@ -489,21 +489,21 @@ describe("the receipt model's other rows through the sync service", () => {
     d.adapter.put("n.md", note({ publish: true }));
     await sync(d);
     await sync(d);
-    expect(fm(d, "n.md")["share-url"]).toBe(team.url);
+    expect(fm(d, "n.md")["sharelink"]).toBe(team.url);
     expect(ofType(d, "non-public")).toEqual([{ type: "non-public", path: "n.md" }]);
   });
 
-  it("a lone share-url case variant is read as the receipt; no write-back happens without a change", async () => {
+  it("a lone sharelink case variant is read as the receipt; no write-back happens without a change", async () => {
     const { provider, d, url } = await publishedNote();
-    d.adapter.put("n.md", note({ publish: true, "Share-URL": url }));
+    d.adapter.put("n.md", note({ publish: true, "ShareLink": url }));
     await sync(d);
-    expect(fm(d, "n.md")).toEqual({ publish: true, "Share-URL": url });
+    expect(fm(d, "n.md")).toEqual({ publish: true, "ShareLink": url });
     expect(provider.linksOf("n.md").map((l) => l.url)).toEqual([url]);
   });
 
   it("case variants are removed on the next write-back (SHARE-SPEC 4.2)", async () => {
     const { provider, d, url } = await publishedNote();
-    d.adapter.put("n.md", note({ publish: false, "share-url": url, "Share-URL": url }));
+    d.adapter.put("n.md", note({ publish: false, "sharelink": url, "ShareLink": url }));
     await sync(d);
     expect(provider.linksOf("n.md")).toEqual([]);
     expect(fm(d, "n.md")).toEqual({ publish: false });
@@ -517,9 +517,9 @@ describe("carry-over and retries (SHARE-SPEC 6.5)", () => {
     provider.sharingFailures.ensureLink = [new ProviderError("unknown", "boom")];
     d.adapter.put("n.md", note({ publish: true }));
     await sync(d);
-    expect(fm(d, "n.md")["share-url"]).toBeUndefined();
+    expect(fm(d, "n.md")["sharelink"]).toBeUndefined();
     await sync(d);
-    expect(typeof fm(d, "n.md")["share-url"]).toBe("string");
+    expect(typeof fm(d, "n.md")["sharelink"]).toBe("string");
   });
 
   it("a rate-limited creation is carried over", async () => {
@@ -528,9 +528,9 @@ describe("carry-over and retries (SHARE-SPEC 6.5)", () => {
     provider.sharingFailures.ensureLink = [new ProviderError("rate-limited", "slow", 5000)];
     d.adapter.put("n.md", note({ publish: true }));
     await sync(d);
-    expect(fm(d, "n.md")["share-url"]).toBeUndefined();
+    expect(fm(d, "n.md")["sharelink"]).toBeUndefined();
     await sync(d);
-    expect(typeof fm(d, "n.md")["share-url"]).toBe("string");
+    expect(typeof fm(d, "n.md")["sharelink"]).toBe("string");
   });
 
   it("creation is capped at 20 per run; approved leftovers follow on the next run", async () => {
@@ -548,7 +548,7 @@ describe("carry-over and retries (SHARE-SPEC 6.5)", () => {
     expect(provider.sharingCalls["ensureLink"]).toBe(20);
     await sync(d);
     expect(provider.sharingCalls["ensureLink"]).toBe(25);
-    for (const p of paths) expect(typeof fm(d, p)["share-url"]).toBe("string");
+    for (const p of paths) expect(typeof fm(d, p)["sharelink"]).toBe("string");
     expect(d.settings.sharingApproved).toEqual([]);
     expect(d.settings.sharingFirstRun).toBe(false);
   });
@@ -560,10 +560,10 @@ describe("carry-over and retries (SHARE-SPEC 6.5)", () => {
     d.defer.add("n.md");
     await sync(d);
     expect(provider.linksOf("n.md")).toHaveLength(1);
-    expect(fm(d, "n.md")["share-url"]).toBeUndefined();
+    expect(fm(d, "n.md")["sharelink"]).toBeUndefined();
     d.defer.clear();
     await sync(d);
-    expect(fm(d, "n.md")["share-url"]).toBe(provider.linksOf("n.md")[0]!.url);
+    expect(fm(d, "n.md")["sharelink"]).toBe(provider.linksOf("n.md")[0]!.url);
     expect(provider.sharingCalls["ensureLink"]).toBe(1);
   });
 
@@ -645,7 +645,7 @@ describe("guards and approval (SHARE-SPEC 6.5)", () => {
     for (const p of paths) expect(fm(d, p)).toEqual({ publish: false });
   });
 
-  /** n published notes, each with a live link and a share-url, synced. */
+  /** n published notes, each with a live link and a sharelink, synced. */
   async function linkedNotes(n: number): Promise<{ provider: MemoryProvider; d: Device; paths: string[] }> {
     const provider = new MemoryProvider({ caseInsensitive: true });
     const paths = names(n);
@@ -658,17 +658,17 @@ describe("guards and approval (SHARE-SPEC 6.5)", () => {
     for (const p of paths) d.adapter.put(p, note({ publish: true }));
     await sync(d); // chained runs past the per-run cap
     expect(provider.sharingCalls["ensureLink"]).toBe(n);
-    for (const p of paths) expect(typeof fm(d, p)["share-url"]).toBe("string");
+    for (const p of paths) expect(typeof fm(d, p)["sharelink"]).toBe("string");
     d.notices.length = 0;
     return { provider, d, paths };
   }
 
-  it("Low 2: a listing that wrongly comes back empty cannot unpublish 20 notes (population = notes with share-url)", async () => {
+  it("Low 2: a listing that wrongly comes back empty cannot unpublish 20 notes (population = notes with sharelink)", async () => {
     const { provider, d, paths } = await linkedNotes(20);
     const before = new Map(paths.map((p) => [p, textOf(d.adapter, p)]));
     // The listing misses every link; the links themselves are still there.
     // 20 R7 candidates do not exceed the count of 20, so only the ratio
-    // can stop them: 20 of 20 notes with a share-url is over 10%.
+    // can stop them: 20 of 20 notes with a sharelink is over 10%.
     const realList = provider.sharing!.listLinks.bind(provider.sharing);
     provider.sharing!.listLinks = async () => [];
     await sync(d);
@@ -685,7 +685,7 @@ describe("guards and approval (SHARE-SPEC 6.5)", () => {
     for (const p of paths) expect(textOf(d.adapter, p)).toBe(before.get(p));
   });
 
-  it("ratio boundary: 4 of 40 notes with share-url (exactly 10%) are rewritten; 5 of 40 wait", async () => {
+  it("ratio boundary: 4 of 40 notes with sharelink (exactly 10%) are rewritten; 5 of 40 wait", async () => {
     const a = await linkedNotes(40);
     const four = a.paths.slice(0, 4);
     for (const p of four) a.provider.removeLinks(p);
@@ -700,15 +700,15 @@ describe("guards and approval (SHARE-SPEC 6.5)", () => {
     await sync(b.d);
     expect(b.d.svc.pendingShareBatches.get("destructive")).toHaveLength(5);
     for (const p of b.paths) expect(fm(b.d, p)["publish"]).toBe(true);
-    for (const p of five) expect(typeof fm(b.d, p)["share-url"]).toBe("string");
+    for (const p of five) expect(typeof fm(b.d, p)["sharelink"]).toBe("string");
   });
 
-  it("the population shrinks with the share-urls: after 4 of 40 are rewritten, 4 of the remaining 36 wait", async () => {
+  it("the population shrinks with the sharelinks: after 4 of 40 are rewritten, 4 of the remaining 36 wait", async () => {
     const { provider, d, paths } = await linkedNotes(40);
     for (const p of paths.slice(0, 4)) provider.removeLinks(p);
     await sync(d);
     for (const p of paths.slice(0, 4)) expect(fm(d, p)).toEqual({ publish: false });
-    // 36 notes keep a share-url; 4 is over 3.6.
+    // 36 notes keep a sharelink; 4 is over 3.6.
     const next = paths.slice(4, 8);
     for (const p of next) provider.removeLinks(p);
     await sync(d);
@@ -726,7 +726,7 @@ describe("guards and approval (SHARE-SPEC 6.5)", () => {
 });
 
 describe("pause and revoke-all (R4, SHARE-SPEC 12.3)", () => {
-  it("R4: while paused, receipt links are revoked and share-url removed; publish stays", async () => {
+  it("R4: while paused, receipt links are revoked and sharelink removed; publish stays", async () => {
     const { provider, d } = await publishedNote();
     await updateMarkerSharing(provider, { paused: true });
     await sync(d);
@@ -884,23 +884,23 @@ describe("pause and revoke-all (R4, SHARE-SPEC 12.3)", () => {
   });
 
   // N1 (owner's decision 2026-12-04): while paused, R4 goes before R2.
-  it("while paused, a wrong-type publish with a share-url is revoked and revoke-all is done", async () => {
+  it("while paused, a wrong-type publish with a sharelink is revoked and revoke-all is done", async () => {
     const { provider, d, url } = await publishedNote();
     // The publish value is broken after sharing (string "enabled": not
     // judged; "true", "yes", "on" and "1" are read as T since the
     // 2026-12-04 decision).
-    d.adapter.put("n.md", note({ publish: "enabled", "share-url": url }));
+    d.adapter.put("n.md", note({ publish: "enabled", "sharelink": url }));
     // A normal run keeps R2 first: nothing is done to the link or the note.
     await sync(d);
     expect(provider.linksOf("n.md").map((l) => l.url)).toEqual([url]);
-    expect(fm(d, "n.md")).toEqual({ publish: "enabled", "share-url": url });
+    expect(fm(d, "n.md")).toEqual({ publish: "enabled", "sharelink": url });
     expect(ofType(d, "invalid").length).toBeGreaterThan(0);
 
     const r = await d.svc.revokeAllShares();
     await d.svc.whenIdle();
     expect(r).toEqual({ status: "done", revoked: 1, deferred: 0 });
     expect(provider.linksOf("n.md")).toEqual([]);
-    // share-url removed; publish left as it was.
+    // sharelink removed; publish left as it was.
     expect(fm(d, "n.md")).toEqual({ publish: "enabled" });
   });
 
@@ -946,7 +946,7 @@ describe("pause and revoke-all (R4, SHARE-SPEC 12.3)", () => {
     expect(d.settings.sharingLastSeen).toEqual({ triggerKey: "publish", paused: false });
     expect(ofType(d, "pause-kept")).toHaveLength(0);
     // Sharing is back: the note gets a link again (R6).
-    expect(typeof fm(d, "n.md")["share-url"]).toBe("string");
+    expect(typeof fm(d, "n.md")["sharelink"]).toBe("string");
   });
 
   it("without the confirmed state, a pending resume records the last-seen pause", async () => {
@@ -1039,7 +1039,7 @@ describe("pause and revoke-all (R4, SHARE-SPEC 12.3)", () => {
     expect(ofType(d, "pause-kept")).toHaveLength(0);
     // Sharing is back: the note gets a link again (R6).
     await sync(d);
-    expect(typeof fm(d, "n.md")["share-url"]).toBe("string");
+    expect(typeof fm(d, "n.md")["sharelink"]).toBe("string");
   });
 
   it("an online resume checks the generation again after a rev mismatch", async () => {
@@ -1089,13 +1089,13 @@ describe("whole-phase stops and re-checks", () => {
 
   it("a re-check that disagrees with the plan leaves the note alone this run", async () => {
     const { provider, d, url } = await publishedNote();
-    d.adapter.put("n.md", note({ publish: false, "share-url": url }));
+    d.adapter.put("n.md", note({ publish: false, "sharelink": url }));
     const sharing = provider.sharing!;
     const original = sharing.listLinksForFile.bind(sharing);
     sharing.listLinksForFile = async () => []; // the fresh view says: no link
     await sync(d);
     expect(provider.linksOf("n.md").map((l) => l.url)).toEqual([url]);
-    expect(fm(d, "n.md")).toEqual({ publish: false, "share-url": url });
+    expect(fm(d, "n.md")).toEqual({ publish: false, "sharelink": url });
     sharing.listLinksForFile = original;
     await sync(d);
     expect(provider.linksOf("n.md")).toEqual([]);
@@ -1134,7 +1134,7 @@ describe("whole-phase stops and re-checks", () => {
     expired = false;
     await sync(d);
     expect(provider.sharingCalls["listLinks"]).toBe(before + 1);
-    expect(typeof fm(d, "n.md")["share-url"]).toBe("string");
+    expect(typeof fm(d, "n.md")["sharelink"]).toBe("string");
   });
 
   it("creation and adoption re-read the note right before acting (Low 8)", async () => {
@@ -1223,7 +1223,7 @@ describe("whole-phase stops and re-checks", () => {
   it("R3 at the phase level: a note whose file is not on the provider is left alone", async () => {
     const provider = new MemoryProvider({ caseInsensitive: true });
     const writes: { path: string; change: SharePropsChange }[] = [];
-    const text = note({ publish: true, "share-url": "https://www.dropbox.com/scl/fi/X1/n.md?rlkey=kx" });
+    const text = note({ publish: true, "sharelink": "https://www.dropbox.com/scl/fi/X1/n.md?rlkey=kx" });
     const phase = new SharePhase({
       sharing: provider.sharing!,
       caseInsensitive: true,
@@ -1281,7 +1281,7 @@ describe("the vault marker's sharing object (SHARE-SPEC 12.1)", () => {
     await sync(d); // creates the marker
     await updateMarkerSharing(provider, { triggerKey: "share" });
     await sync(d);
-    expect(typeof fm(d, "n.md")["share-url"]).toBe("string");
+    expect(typeof fm(d, "n.md")["sharelink"]).toBe("string");
   });
 
   it("a lost sharing object stops the phase until it is restored", async () => {
@@ -1298,7 +1298,7 @@ describe("the vault marker's sharing object (SHARE-SPEC 12.1)", () => {
     expect(await d.svc.restoreSharingMarker()).toBe("written");
     await sync(d);
     expect(d.svc.sharingMarkerLost).toBe(false);
-    expect(typeof fm(d, "n.md")["share-url"]).toBe("string");
+    expect(typeof fm(d, "n.md")["sharelink"]).toBe("string");
   });
 
   it("a pending marker change blocks the phase until it is written", async () => {
@@ -1322,7 +1322,7 @@ describe("the vault marker's sharing object (SHARE-SPEC 12.1)", () => {
     await sync(d);
     expect(d.settings.sharingPendingMarker).toBeNull();
     expect((await readMarker(provider))?.sharing).toEqual({ triggerKey: "publish", paused: false });
-    expect(typeof fm(d, "n.md")["share-url"]).toBe("string");
+    expect(typeof fm(d, "n.md")["sharelink"]).toBe("string");
   });
 
   it("a settings change while offline is kept pending on the device", async () => {
@@ -1346,7 +1346,7 @@ describe("multiple devices", () => {
     a.adapter.put("n.md", note({ publish: true }));
     await sync(a);
     await sync(b);
-    const url = fm(b, "n.md")["share-url"];
+    const url = fm(b, "n.md")["sharelink"];
     expect(typeof url).toBe("string");
     expect(provider.sharingCalls["ensureLink"]).toBe(1);
 
@@ -1434,7 +1434,7 @@ const padded = (prefix: string, n: number): string[] =>
   Array.from({ length: n }, (_, i) => `${prefix}${String(i + 1).padStart(2, "0")}.md`);
 
 describe("case 6 through the sync service (R8)", () => {
-  it("publish false, empty, or missing: the link is adopted, publish becomes true, share-url is written", async () => {
+  it("publish false, empty, or missing: the link is adopted, publish becomes true, sharelink is written", async () => {
     const provider = new MemoryProvider({ caseInsensitive: true });
     const d = device(provider);
     d.adapter.put("f.md", note({ publish: false }));
@@ -1444,10 +1444,10 @@ describe("case 6 through the sync service (R8)", () => {
     const links = ["f.md", "e.md", "m.md"].map((p) => provider.addLink(p));
     d.notices.length = 0;
     await sync(d);
-    expect(fm(d, "f.md")).toEqual({ publish: true, "share-url": links[0]!.url });
-    expect(fm(d, "e.md")).toEqual({ publish: true, "share-url": links[1]!.url });
+    expect(fm(d, "f.md")).toEqual({ publish: true, "sharelink": links[0]!.url });
+    expect(fm(d, "e.md")).toEqual({ publish: true, "sharelink": links[1]!.url });
     // The key is added when it was missing; the other properties stay.
-    expect(fm(d, "m.md")).toEqual({ title: "t", publish: true, "share-url": links[2]!.url });
+    expect(fm(d, "m.md")).toEqual({ title: "t", publish: true, "sharelink": links[2]!.url });
     // No new link was created: Dropbox's own links were adopted.
     expect(provider.sharingCalls["ensureLink"] ?? 0).toBe(0);
     const [notice] = ofType(d, "adopted-published") as Adopted[];
@@ -1464,14 +1464,14 @@ describe("case 6 through the sync service (R8)", () => {
     d.notices.length = 0;
     await sync(d);
     await sync(d);
-    expect(fm(d, "n.md")).toEqual({ publish: true, "share-url": added.url });
+    expect(fm(d, "n.md")).toEqual({ publish: true, "sharelink": added.url });
     expect(d.notices).toEqual([]);
     expect(provider.linksOf("n.md")).toHaveLength(1);
   });
 
-  it("case 2 is told from case 6 by the receipt: with share-url the link is revoked, publish stays false", async () => {
+  it("case 2 is told from case 6 by the receipt: with sharelink the link is revoked, publish stays false", async () => {
     const { provider, d, url } = await publishedNote();
-    d.adapter.put("n.md", note({ publish: false, "share-url": url }));
+    d.adapter.put("n.md", note({ publish: false, "sharelink": url }));
     await sync(d);
     expect(provider.linksOf("n.md")).toEqual([]);
     expect(fm(d, "n.md")).toEqual({ publish: false });
@@ -1481,14 +1481,14 @@ describe("case 6 through the sync service (R8)", () => {
     // A link Y added afterwards is case 6 again.
     const y = provider.addLink("n.md");
     await sync(d);
-    expect(fm(d, "n.md")).toEqual({ publish: true, "share-url": y.url });
+    expect(fm(d, "n.md")).toEqual({ publish: true, "sharelink": y.url });
   });
 
-  it("deleting only share-url on a publish:false note does not stop sharing: the link is adopted again (L4)", async () => {
+  it("deleting only sharelink on a publish:false note does not stop sharing: the link is adopted again (L4)", async () => {
     const { d, url } = await publishedNote();
     d.adapter.put("n.md", note({ publish: false }));
     await sync(d);
-    expect(fm(d, "n.md")).toEqual({ publish: true, "share-url": url });
+    expect(fm(d, "n.md")).toEqual({ publish: true, "sharelink": url });
   });
 
   it("a wrong-typed publish wins: nothing is written, the note is only reported", async () => {
@@ -1516,7 +1516,7 @@ describe("case 6 through the sync service (R8)", () => {
     expect(provider.sharingCalls["listLinksForFile"] ?? 0).toBe(0);
     await updateMarkerSharing(provider, { paused: false });
     await sync(d);
-    expect(fm(d, "n.md")).toEqual({ publish: true, "share-url": added.url });
+    expect(fm(d, "n.md")).toEqual({ publish: true, "sharelink": added.url });
   });
 
   it("expired links and edit-only links are not adopted", async () => {
@@ -1546,12 +1546,12 @@ describe("case 6 through the sync service (R8)", () => {
     expect(provider.sharingCalls["listLinksForFile"] ?? 0).toBe(0);
   });
 
-  it("revoke failure keeps share-url, so R8 cannot flip publish back; the retry revokes cleanly", async () => {
+  it("revoke failure keeps sharelink, so R8 cannot flip publish back; the retry revokes cleanly", async () => {
     const { provider, d, url } = await publishedNote();
-    d.adapter.put("n.md", note({ publish: false, "share-url": url }));
+    d.adapter.put("n.md", note({ publish: false, "sharelink": url }));
     provider.sharingFailures["revokeLink"] = [new ProviderError("unknown", "boom")];
     await sync(d);
-    expect(fm(d, "n.md")).toEqual({ publish: false, "share-url": url });
+    expect(fm(d, "n.md")).toEqual({ publish: false, "sharelink": url });
     expect(provider.linksOf("n.md")).toHaveLength(1);
     expect(ofType(d, "adopted-published")).toEqual([]);
     await sync(d);
@@ -1690,9 +1690,9 @@ describe("case 6 in the share phase (R8)", () => {
     expect(r.adoptedPublished).toEqual([]);
   });
 
-  it("a note edited after planning is left alone (share-url pasted, publish turned on, type broken)", async () => {
+  it("a note edited after planning is left alone (sharelink pasted, publish turned on, type broken)", async () => {
     for (const edited of [
-      { publish: false, "share-url": "https://www.dropbox.com/scl/fi/Q9/n.md?rlkey=kq&dl=0" },
+      { publish: false, "sharelink": "https://www.dropbox.com/scl/fi/Q9/n.md?rlkey=kq&dl=0" },
       { publish: true },
       { publish: "enabled" },
     ]) {
@@ -1872,7 +1872,7 @@ describe("unparseable frontmatter is never an R8 candidate (M2, 6.7)", () => {
 describe("R8 sees the editor's latest content (M3, 6.7)", () => {
   const PASTED = "https://www.dropbox.com/scl/fi/Q9/n.md?rlkey=kq&dl=0";
 
-  it("the editor is flushed before the re-check reads the file: an unsaved share-url cancels the adoption", async () => {
+  it("the editor is flushed before the re-check reads the file: an unsaved sharelink cancels the adoption", async () => {
     const rig = phaseRig();
     rig.addNote("n.md", { publish: false }, true);
     const order: string[] = [];
@@ -1886,14 +1886,14 @@ describe("R8 sees the editor's latest content (M3, 6.7)", () => {
     };
     const flush = async (p: string): Promise<boolean> => {
       order.push("flush");
-      rig.adapter.put(p, note({ publish: false, "share-url": PASTED }));
+      rig.adapter.put(p, note({ publish: false, "sharelink": PASTED }));
       return true;
     };
     const r = await rig.run(rig.phase(sharing, undefined, flush), ["n.md"]);
     expect(order[0]).toBe("flush");
     expect(rig.writes).toEqual([]);
     expect(r.adoptedPublished).toEqual([]);
-    expect(frontmatterOf(textOf(rig.adapter, "n.md"))).toEqual({ publish: false, "share-url": PASTED });
+    expect(frontmatterOf(textOf(rig.adapter, "n.md"))).toEqual({ publish: false, "sharelink": PASTED });
   });
 
   it("an unsaved publish: true in the editor is not overwritten either", async () => {
@@ -1939,7 +1939,7 @@ describe("fresh receipts are pushed even when the phase stops early (L1)", () =>
     ];
     await sync(d);
     expect(ofType(d, "missing-scope")).toHaveLength(1);
-    const withReceipt = ["a.md", "b.md"].filter((p) => remoteText(provider, p).includes("share-url"));
+    const withReceipt = ["a.md", "b.md"].filter((p) => remoteText(provider, p).includes("sharelink"));
     expect(withReceipt).toHaveLength(1);
   });
 });
@@ -1950,12 +1950,12 @@ describe("remove-url is re-checked before the receipt is deleted (L4, 6.2 step 5
     const rig = phaseRig();
     rig.addNote("n.md", { publish: false });
     const live = rig.provider.addLink("n.md");
-    rig.adapter.put("n.md", note({ publish: false, "share-url": live.url }));
+    rig.adapter.put("n.md", note({ publish: false, "sharelink": live.url }));
     const sharing: ShareLinks = { ...rig.provider.sharing!, listLinks: async () => [] };
     return { rig, live, sharing };
   }
 
-  it("a live link found at re-check is revoked, then share-url goes; the next run does not adopt it", async () => {
+  it("a live link found at re-check is revoked, then sharelink goes; the next run does not adopt it", async () => {
     const { rig, sharing } = shortListing();
     const r = await rig.run(rig.phase(sharing), ["n.md"], { firstRun: false });
     expect(r.revoked).toEqual(["n.md"]);
@@ -1967,21 +1967,21 @@ describe("remove-url is re-checked before the receipt is deleted (L4, 6.2 step 5
     expect(frontmatterOf(textOf(rig.adapter, "n.md"))).toEqual({ publish: false });
   });
 
-  it("when the revoke fails, share-url stays (so R8 cannot adopt the live link)", async () => {
+  it("when the revoke fails, sharelink stays (so R8 cannot adopt the live link)", async () => {
     const { rig, live, sharing } = shortListing();
     rig.provider.sharingFailures.revokeLink = [new ProviderError("unknown", "boom")];
     const r = await rig.run(rig.phase(sharing), ["n.md"], { firstRun: false });
     expect(r.failed).toHaveLength(1);
     expect(r.revoked).toEqual([]);
     expect(rig.provider.linksOf("n.md")).toHaveLength(1);
-    expect(frontmatterOf(textOf(rig.adapter, "n.md"))).toEqual({ publish: false, "share-url": live.url });
+    expect(frontmatterOf(textOf(rig.adapter, "n.md"))).toEqual({ publish: false, "sharelink": live.url });
   });
 
   it("a receipt whose link really is gone is still just removed", async () => {
     const rig = phaseRig();
     rig.addNote("n.md", { publish: false });
     const gone = rig.provider.addLink("n.md");
-    rig.adapter.put("n.md", note({ publish: false, "share-url": gone.url }));
+    rig.adapter.put("n.md", note({ publish: false, "sharelink": gone.url }));
     rig.provider.removeLinks("n.md");
     const r = await rig.run(rig.phase(), ["n.md"], { firstRun: false });
     expect(r.removedUrl).toEqual(["n.md"]);
@@ -1998,7 +1998,7 @@ describe("re-check revokes count toward the revoke guard (6.5)", () => {
     for (const p of paths) {
       rig.addNote(p, { publish: false });
       const live = rig.provider.addLink(p);
-      rig.adapter.put(p, note({ publish: false, "share-url": live.url }));
+      rig.adapter.put(p, note({ publish: false, "sharelink": live.url }));
     }
     const sharing: ShareLinks = { ...rig.provider.sharing!, listLinks: async () => [] };
     return { rig, paths, sharing };
@@ -2034,7 +2034,7 @@ describe("re-check revokes count toward the revoke guard (6.5)", () => {
     for (const p of planned) {
       rig.addNote(p, { publish: false });
       const live = rig.provider.addLink(p);
-      rig.adapter.put(p, note({ publish: false, "share-url": live.url }));
+      rig.adapter.put(p, note({ publish: false, "sharelink": live.url }));
     }
     const listed: ShareLinks = {
       ...rig.provider.sharing!,
@@ -2090,9 +2090,9 @@ describe("revoke-all with unresolved receipts (audit C-3)", () => {
     return { provider, d, url };
   }
 
-  it("case-variant share-url only: incomplete, state kept, link still live", async () => {
+  it("case-variant sharelink only: incomplete, state kept, link still live", async () => {
     const { provider, d, url } = await linkedNote((u) =>
-      note({ publish: true, "Share-URL": u, "SHARE-URL": u }),
+      note({ publish: true, "ShareLink": u, "SHARELINK": u }),
     );
     const r = await d.svc.revokeAllShares();
     await d.svc.whenIdle();
@@ -2122,7 +2122,7 @@ describe("revoke-all with unresolved receipts (audit C-3)", () => {
     const rig = phaseRig();
     rig.addNote("n.md", { publish: true }, true);
     const url = rig.provider.linksOf("n.md")[0]!.url;
-    rig.adapter.put("n.md", note({ publish: true, "Share-URL": url, "SHARE-URL": url }));
+    rig.adapter.put("n.md", note({ publish: true, "ShareLink": url, "SHARELINK": url }));
     const ph = rig.phase();
     const paused = await rig.run(ph, ["n.md"], { paused: true, firstRun: false });
     expect(paused.unresolved).toEqual(["n.md"]);
@@ -2131,16 +2131,16 @@ describe("revoke-all with unresolved receipts (audit C-3)", () => {
     expect(normal.unresolved).toEqual([]);
   });
 
-  it("variants arm alone: publish false with case-variant share-url keys is unresolved", async () => {
+  it("variants arm alone: publish false with case-variant sharelink keys is unresolved", async () => {
     const rig = phaseRig();
     rig.addNote("n.md", { publish: false }, true);
     const url = rig.provider.linksOf("n.md")[0]!.url;
-    rig.adapter.put("n.md", note({ publish: false, "Share-URL": url, "SHARE-URL": url }));
+    rig.adapter.put("n.md", note({ publish: false, "ShareLink": url, "SHARELINK": url }));
     const paused = await rig.run(rig.phase(), ["n.md"], { paused: true, firstRun: false });
     expect(paused.unresolved).toEqual(["n.md"]);
 
     const { provider, d } = await linkedNote((u) =>
-      note({ publish: false, "Share-URL": u, "SHARE-URL": u }),
+      note({ publish: false, "ShareLink": u, "SHARELINK": u }),
     );
     const r = await d.svc.revokeAllShares();
     await d.svc.whenIdle();

@@ -7,7 +7,7 @@
  */
 
 /** The fixed name of the URL property (SHARE-SPEC 3). */
-export const SHARE_URL_KEY = "share-url";
+export const SHARE_LINK_KEY = "sharelink";
 
 /** The default trigger property name (SHARE-SPEC 12.1). */
 export const DEFAULT_TRIGGER_KEY = "publish";
@@ -23,12 +23,12 @@ export interface ShareProps {
   publish: PublishState;
   /** The key spelling that holds the trigger value, when one does. */
   publishKey: string | null;
-  /** share-url when it parses as one of the provider's links; else null. */
-  shareUrl: string | null;
-  /** linkKeyOf(shareUrl), non-null exactly when shareUrl is. */
+  /** sharelink when it parses as one of the provider's links; else null. */
+  shareLink: string | null;
+  /** linkKeyOf(shareLink), non-null exactly when shareLink is. */
   shareKey: string | null;
-  /** Case variants of share-url other than the exact key (removed on write-back). */
-  shareUrlVariants: string[];
+  /** Case variants of sharelink other than the exact key (removed on write-back). */
+  shareLinkVariants: string[];
   /** Why publish is invalid, for the one-time notice. */
   invalidReason?: "type" | "yaml" | "duplicate-key";
   /**
@@ -44,8 +44,8 @@ export interface ShareProps {
 export type YamlParser = (yaml: string) => unknown;
 
 /**
- * One property write-back (SHARE-SPEC 4.2). shareUrl null deletes the
- * property; dropKeys are case variants of share-url to remove so the
+ * One property write-back (SHARE-SPEC 4.2). shareLink null deletes the
+ * property; dropKeys are case variants of sharelink to remove so the
  * note ends with the canonical key only. unpublishKey, when set, is
  * the trigger key spelling to set to false (rule R7). publishTrueKey,
  * when set, is the trigger key spelling to set to true (rule R8): the
@@ -54,7 +54,7 @@ export type YamlParser = (yaml: string) => unknown;
  * the plugin writes publish; never both in one change.
  */
 export interface SharePropsChange {
-  shareUrl: string | null;
+  shareLink: string | null;
   dropKeys: string[];
   unpublishKey?: string;
   publishTrueKey?: string;
@@ -66,13 +66,13 @@ export interface SharePropsChange {
  * keeps its value and order (a key added for the first time goes last).
  */
 export function applySharePropsChange(fm: Record<string, unknown>, change: SharePropsChange): void {
-  // One canonical share-url: case variants go (4.2).
+  // One canonical sharelink: case variants go (4.2).
   for (const k of change.dropKeys) delete fm[k];
   for (const k of Object.keys(fm)) {
-    if (k !== SHARE_URL_KEY && k.toLowerCase() === SHARE_URL_KEY) delete fm[k];
+    if (k !== SHARE_LINK_KEY && k.toLowerCase() === SHARE_LINK_KEY) delete fm[k];
   }
-  if (change.shareUrl === null) delete fm[SHARE_URL_KEY];
-  else fm[SHARE_URL_KEY] = change.shareUrl;
+  if (change.shareLink === null) delete fm[SHARE_LINK_KEY];
+  else fm[SHARE_LINK_KEY] = change.shareLink;
   if (change.unpublishKey) fm[change.unpublishKey] = false;
   // Whatever the old value was (false, "no", 0, empty), R8 writes a boolean true.
   if (change.publishTrueKey) fm[change.publishTrueKey] = true;
@@ -136,18 +136,18 @@ export function readShareProps(
   const none: ShareProps = {
     publish: "absent",
     publishKey: null,
-    shareUrl: null,
+    shareLink: null,
     shareKey: null,
-    shareUrlVariants: [],
+    shareLinkVariants: [],
   };
   const yaml = extractFrontmatter(text);
   if (yaml === null) return none;
   // Broken YAML is "cannot judge", never "no property" (4.1). A
   // broken block that does not even mention the trigger key or
-  // share-url is no share note at all, and is left unreported:
+  // sharelink is no share note at all, and is left unreported:
   // otherwise every note with broken frontmatter would raise a notice.
   const mentions = (): boolean => {
-    const keys = [triggerKey, SHARE_URL_KEY].map((k) => k.toLowerCase());
+    const keys = [triggerKey, SHARE_LINK_KEY].map((k) => k.toLowerCase());
     return yaml
       .split("\n")
       .some((line) => keys.some((k) => line.trimStart().toLowerCase().startsWith(`${k}:`)));
@@ -185,19 +185,19 @@ export function readShareProps(
     }
   }
 
-  const urlKeys = keys.filter((k) => k.toLowerCase() === SHARE_URL_KEY);
-  const exact = urlKeys.includes(SHARE_URL_KEY) ? SHARE_URL_KEY : null;
-  const variants = urlKeys.filter((k) => k !== SHARE_URL_KEY);
+  const urlKeys = keys.filter((k) => k.toLowerCase() === SHARE_LINK_KEY);
+  const exact = urlKeys.includes(SHARE_LINK_KEY) ? SHARE_LINK_KEY : null;
+  const variants = urlKeys.filter((k) => k !== SHARE_LINK_KEY);
   // The exact key wins; a lone variant counts as the property.
   const sourceKey = exact ?? (variants.length === 1 ? variants[0]! : null);
-  let shareUrl: string | null = null;
+  let shareLink: string | null = null;
   let shareKey: string | null = null;
   if (sourceKey !== null) {
     const v = obj[sourceKey];
     if (typeof v === "string") {
       const k = linkKeyOf(v);
       if (k !== null) {
-        shareUrl = v;
+        shareLink = v;
         shareKey = k;
       }
     }
@@ -205,9 +205,9 @@ export function readShareProps(
   return {
     publish,
     publishKey,
-    shareUrl,
+    shareLink,
     shareKey,
-    shareUrlVariants: variants,
+    shareLinkVariants: variants,
     ...(invalidReason ? { invalidReason } : {}),
   };
 }

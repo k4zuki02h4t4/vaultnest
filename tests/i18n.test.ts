@@ -28,20 +28,20 @@ describe("dictionaries", () => {
   });
 
   // L2: the links are not always "created in Dropbox", and the notice
-  // says how to stop (C6-1: key to false with share-url kept, or delete
+  // says how to stop (C6-1: key to false with sharelink kept, or delete
   // the link in Dropbox).
   it("the adoption notice describes untracked links accurately and says how to stop", () => {
     const en = dicts.en["notice.sharing.adoptedPublished"];
     expect(en).not.toMatch(/created in Dropbox/i);
     expect(en).toContain("not tracking");
     expect(en).toMatch(/set '\{key\}' to false/);
-    expect(en).toContain("share-url");
+    expect(en).toContain("sharelink");
     expect(en).toMatch(/delete the link in Dropbox/);
     const ja = dicts.ja["notice.sharing.adoptedPublished"];
     expect(ja).not.toContain("で作られた");
     expect(ja).toContain("把握していない");
     expect(ja).toContain("「{key}」を false");
-    expect(ja).toContain("share-url");
+    expect(ja).toContain("sharelink");
     expect(ja).toContain("Dropbox でリンクを削除");
   });
 
@@ -49,7 +49,7 @@ describe("dictionaries", () => {
     for (const locale of ["en", "ja"] as const) {
       expect(placeholders(dicts[locale]["modal.sharing.preview.body"]), locale).toContain("adoptPublish");
       expect(placeholders(dicts[locale]["modal.sharing.enable.body"]), locale).toContain("key");
-      expect(dicts[locale]["modal.sharing.enable.body"], locale).toContain("share-url");
+      expect(dicts[locale]["modal.sharing.enable.body"], locale).toContain("sharelink");
     }
   });
 });

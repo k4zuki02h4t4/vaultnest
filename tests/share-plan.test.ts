@@ -62,7 +62,7 @@ function outcome(a: ShareAction): Outcome {
 }
 
 /**
- * SHARE-SPEC 6.4, every row: [scene, publish, share-url key, file,
+ * SHARE-SPEC 6.4, every row: [scene, publish, sharelink key, file,
  * links, paused, expected, rule].
  */
 const TABLE: [string, PublishState, string | null, boolean, ShareLink[], boolean, Outcome, string][] = [
@@ -80,7 +80,7 @@ const TABLE: [string, PublishState, string | null, boolean, ShareLink[], boolean
   ["renamed in Dropbox", "T", "X1:kx", true, [X], false, "nothing", "R7"],
   ["move missed (D1)", "T", "X1:kx", true, [], false, "unpublish", "R7"],
   ["restored by re-upload", "T", "X1:kx", true, [], false, "unpublish", "R7"],
-  ["duplicated with share-url (D4)", "T", "X1:kx", true, [], false, "unpublish", "R7"],
+  ["duplicated with sharelink (D4)", "T", "X1:kx", true, [], false, "unpublish", "R7"],
   ["duplicated, publish false", "F", "X1:kx", true, [], false, "remove-url", "R5"],
   ["X gone, other link Y (D5)", "T", "X1:kx", true, [Y], false, "adopt:Y1:ky", "R7"],
   ["X expired", "T", "X1:kx", true, [{ ...X, expires: "2026-01-01T00:00:00Z" }], false, "unpublish", "R7"],
@@ -88,9 +88,9 @@ const TABLE: [string, PublishState, string | null, boolean, ShareLink[], boolean
   ["new note not uploaded yet (F with url)", "F", "X1:kx", false, [], false, "nothing", "R3"],
   ["creation failed / carried over", "T", null, true, [], false, "create", "R6"],
   ["created, write-back deferred", "T", null, true, [X], false, "adopt:X1:kx", "R6"],
-  ["revoked, share-url removal deferred", "F", "X1:kx", true, [], false, "remove-url", "R5"],
+  ["revoked, sharelink removal deferred", "F", "X1:kx", true, [], false, "remove-url", "R5"],
   ["multi-device: other device handled case 3 first", "T", "X1:kx", true, [], false, "unpublish", "R7"],
-  ["multi-device: link deleted before share-url arrived", "T", null, true, [], false, "create", "R6"],
+  ["multi-device: link deleted before sharelink arrived", "T", null, true, [], false, "create", "R6"],
   // Case 6 (R8, SHARE-SPEC 6.4): a link added in Dropbox to a note with no receipt.
   ["case 6: no publish property, link added in Dropbox", "absent", null, true, [Y], false, "adopt-publish:Y1:ky", "R8"],
   ["case 6: publish false, link added in Dropbox", "F", null, true, [Y], false, "adopt-publish:Y1:ky", "R8"],
@@ -102,7 +102,7 @@ const TABLE: [string, PublishState, string | null, boolean, ShareLink[], boolean
   ["case 6: expired link is not adopted", "F", null, true, [{ ...Y, expires: "2026-01-01T00:00:00Z" }], false, "nothing", "R5"],
   ["case 6: only an expired link among two -> the live one", "F", null, true, [{ ...Y, expires: "2026-01-01T00:00:00Z" }, X], false, "adopt-publish:X1:kx", "R8"],
   ["case 6: edit-only file (provider returns no link) -> nothing", "F", null, true, [], false, "nothing", "R5"],
-  ["case 6: unusable share-url counts as none", "F", null, true, [Y], false, "adopt-publish:Y1:ky", "R8"],
+  ["case 6: unusable sharelink counts as none", "F", null, true, [Y], false, "adopt-publish:Y1:ky", "R8"],
   ["case 2 vs 6: F with a receipt is still a revoke", "F", "Y1:ky", true, [Y], false, "revoke:Y1:ky", "R5"],
   ["case 2 then another link Y added", "F", null, true, [Y], false, "adopt-publish:Y1:ky", "R8"],
   ["paused", "T", "X1:kx", true, [X], true, "revoke:X1:kx", "R4"],
@@ -156,14 +156,14 @@ describe("the owner's cases 0-5 (named)", () => {
   it("case 1: publish set to true -> create a link", () => {
     expect(run(input("T", null, true, [])).kind).toBe("create");
   });
-  it("case 2: false or emptied -> revoke X, delete share-url, publish untouched", () => {
+  it("case 2: false or emptied -> revoke X, delete sharelink, publish untouched", () => {
     for (const p of ["F", "E"] as const) {
       const a = run(input(p, "X1:kx", true, [X]));
       expect(a.kind).toBe("revoke");
       expect(a.kind === "revoke" && a.link.key).toBe("X1:kx");
     }
   });
-  it("case 3: link deleted in Dropbox -> publish false, share-url deleted, nothing recreated", () => {
+  it("case 3: link deleted in Dropbox -> publish false, sharelink deleted, nothing recreated", () => {
     expect(run(input("T", "X1:kx", true, [])).kind).toBe("unpublish");
   });
   it("case 4: restored from the trash -> nothing changes; while trashed -> nothing", () => {

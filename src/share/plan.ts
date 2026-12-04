@@ -4,7 +4,7 @@ import type { PublishState } from "./props";
 /**
  * planShares (SHARE-SPEC 6.3): the receipt model's decision rules as a
  * pure function. Inputs are only the note's publish, the note's
- * share-url (the receipt), and the provider's reality — whether the
+ * sharelink (the receipt), and the provider's reality — whether the
  * file exists, and which view links it has. No device-side state.
  */
 
@@ -13,7 +13,7 @@ export interface ShareNoteInput {
   publish: PublishState;
   /** The note's frontmatter could not be parsed (never an R8 candidate, 6.7). */
   unparseable?: boolean;
-  /** The parsed share-url's link key (null: no usable share-url). */
+  /** The parsed sharelink's link key (null: no usable sharelink). */
   shareKey: string | null;
   /** Excluded from sharing (conflict copies etc., SHARE-SPEC 5): R1. */
   excluded: boolean;
@@ -27,20 +27,20 @@ export type ShareAction =
   | { kind: "none"; rule: Rule }
   /** R2: publish cannot be judged; tell the user once. */
   | { kind: "invalid"; rule: "R2" }
-  /** R4/R5: revoke the receipt's link, then delete share-url. */
+  /** R4/R5: revoke the receipt's link, then delete sharelink. */
   | { kind: "revoke"; rule: "R4" | "R5"; link: ShareLink }
-  /** R4/R5: the receipt's link is gone (or another link): delete share-url only. */
+  /** R4/R5: the receipt's link is gone (or another link): delete sharelink only. */
   | { kind: "remove-url"; rule: "R4" | "R5" }
-  /** R6/R7: adopt an existing link and write it into share-url. */
+  /** R6/R7: adopt an existing link and write it into sharelink. */
   | { kind: "adopt"; rule: "R6" | "R7"; link: ShareLink }
-  /** R6: create a link and write it into share-url. */
+  /** R6: create a link and write it into sharelink. */
   | { kind: "create"; rule: "R6" }
-  /** R7: the link is gone on the provider: publish -> false, delete share-url. */
+  /** R7: the link is gone on the provider: publish -> false, delete sharelink. */
   | { kind: "unpublish"; rule: "R7" }
   /**
    * R8 (case 6): a link was added on the provider's side to a note with
    * no receipt and a non-publishing value: adopt it, write publish ->
-   * true (adding the key when absent) and share-url. A kind of its own
+   * true (adding the key when absent) and sharelink. A kind of its own
    * so it can never be mistaken for the R6/R7 adoption, which leaves
    * the user's publish value alone.
    */

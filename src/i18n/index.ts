@@ -69,7 +69,7 @@ const en = {
   "settings.support.heading": "Support",
   "settings.sharing.enable": "Share notes with public links",
   "settings.sharing.enable.desc":
-    "Creates a Dropbox link for each note whose '{key}' property is true, and writes the link to the note's share-url property. Turning this off does not revoke existing links: they stay public. To revoke them, use \"Revoke all links\" below before turning this off.",
+    "Creates a Dropbox link for each note whose '{key}' property is true, and writes the link to the note's sharelink property. Turning this off does not revoke existing links: they stay public. To revoke them, use \"Revoke all links\" below before turning this off.",
   "settings.sharing.encryption": "Sharing is unavailable while encryption is on.",
   "settings.sharing.triggerKey": "Property that marks notes to share",
   "settings.sharing.triggerKey.desc":
@@ -94,7 +94,7 @@ const en = {
     "Revokes every link Vault Nest manages, pauses sharing on every device of this vault, and turns sharing off on this device.",
   "settings.sharing.revokeAll.button": "Revoke all",
   "settings.sharing.revokeAll.confirm":
-    "Sharing is paused for the whole vault first, and every device follows it. Then every link Vault Nest manages is revoked, and share-url is removed from those notes. Continue?",
+    "Sharing is paused for the whole vault first, and every device follows it. Then every link Vault Nest manages is revoked, and sharelink is removed from those notes. Continue?",
   "settings.sharing.paused": "Sharing is paused for this vault.",
   "settings.sharing.resume": "Resume sharing",
   "settings.sharing.scopeMissing":
@@ -105,12 +105,12 @@ const en = {
   "settings.sharing.markerRestore": "Restore settings",
   "modal.sharing.enable.title": "Turn on note sharing",
   "modal.sharing.enable.body":
-    "• Anyone who has a link can read the note. Revoking a link cannot take back what was already read or saved.\n• Every sync publishes the latest content, including comments (%% … %%) and properties.\n• If you delete a link in Dropbox, the note's '{key}' becomes false and share-url is removed.\n• If you add a link to a note's file in Dropbox and the note has no share-url, Vault Nest picks it up: '{key}' becomes true and share-url is written. To stop sharing, set '{key}' to false and keep share-url (the link is revoked), or delete the link in Dropbox.\n• If you use Obsidian Publish or a similar tool with the same property name, choose a different name: a removed link sets the property to false, which also takes the note off that site, and a link picked up from Dropbox sets it to true, which publishes the note there.",
+    "• Anyone who has a link can read the note. Revoking a link cannot take back what was already read or saved.\n• Every sync publishes the latest content, including comments (%% … %%) and properties.\n• If you delete a link in Dropbox, the note's '{key}' becomes false and sharelink is removed.\n• If you add a link to a note's file in Dropbox and the note has no sharelink, Vault Nest picks it up: '{key}' becomes true and sharelink is written. To stop sharing, set '{key}' to false and keep sharelink (the link is revoked), or delete the link in Dropbox.\n• If you use Obsidian Publish or a similar tool with the same property name, choose a different name: a removed link sets the property to false, which also takes the note off that site, and a link picked up from Dropbox sets it to true, which publishes the note there.",
   "modal.sharing.reauth.body":
     "Vault Nest needs the Dropbox sharing permission. Your browser will open next. Sign in with the same Dropbox account you connected first.",
   "modal.sharing.preview.title": "First sharing run on this device",
   "modal.sharing.preview.body":
-    "The first run creates {create} new links, keeps {adopt} existing links, picks up {adoptPublish} Dropbox links that Vault Nest was not tracking (setting '{key}' to true on those notes), revokes {revoke} links, sets '{key}' to false on {unpublish} notes, and removes share-url from {remove} notes.",
+    "The first run creates {create} new links, keeps {adopt} existing links, picks up {adoptPublish} Dropbox links that Vault Nest was not tracking (setting '{key}' to true on those notes), revokes {revoke} links, sets '{key}' to false on {unpublish} notes, and removes sharelink from {remove} notes.",
   "modal.disconnect.title": "Disconnect Dropbox",
   "modal.disconnect.body":
     "After disconnecting, Vault Nest can no longer revoke the links it created. Revoke all links first?",
@@ -123,7 +123,7 @@ const en = {
   "notice.sharing.unpublished":
     "Vault Nest: the Dropbox links of {count} notes{names} no longer exist, so '{key}' was set to false. This happens when a link is deleted in Dropbox, and sometimes after a note is renamed or duplicated. To share a note again, set '{key}' back to true.",
   "notice.sharing.adoptedPublished":
-    "Vault Nest: {count} notes{names} had Dropbox share links that Vault Nest was not tracking. Vault Nest picked them up: '{key}' was set to true, and these notes are now shared through Vault Nest. If you also use Obsidian Publish or a similar tool with the same property name, these notes are now published there too. To avoid that, choose a different property name in the Vault Nest settings. To stop sharing a note, set '{key}' to false and keep its share-url, or delete the link in Dropbox.",
+    "Vault Nest: {count} notes{names} had Dropbox share links that Vault Nest was not tracking. Vault Nest picked them up: '{key}' was set to true, and these notes are now shared through Vault Nest. If you also use Obsidian Publish or a similar tool with the same property name, these notes are now published there too. To avoid that, choose a different property name in the Vault Nest settings. To stop sharing a note, set '{key}' to false and keep its sharelink, or delete the link in Dropbox.",
   "notice.sharing.invalid":
     "Vault Nest: the '{key}' value of '{name}' could not be read as true or false. Sharing skips this note.",
   "notice.sharing.nonPublic":
@@ -230,7 +230,7 @@ const ja: Record<MessageKey, string> = {
   "settings.support.heading": "サポート",
   "settings.sharing.enable": "公開リンクでノートを共有",
   "settings.sharing.enable.desc":
-    "「{key}」プロパティが true のノートごとに Dropbox リンクを作成し、そのノートの share-url プロパティにリンクを書き込みます。この設定をオフにしても既存のリンクは取り消されず、公開されたままになります。取り消すには、オフにする前に下の「すべてのリンクを取り消す」を使ってください。",
+    "「{key}」プロパティが true のノートごとに Dropbox リンクを作成し、そのノートの sharelink プロパティにリンクを書き込みます。この設定をオフにしても既存のリンクは取り消されず、公開されたままになります。取り消すには、オフにする前に下の「すべてのリンクを取り消す」を使ってください。",
   "settings.sharing.encryption": "暗号化が有効な間は、共有は使えません。",
   "settings.sharing.triggerKey": "共有するノートを示すプロパティ",
   "settings.sharing.triggerKey.desc":
@@ -255,7 +255,7 @@ const ja: Record<MessageKey, string> = {
     "Vault Nest が管理しているすべてのリンクを取り消し、この vault のすべての端末で共有を一時停止したうえで、この端末の共有をオフにします。",
   "settings.sharing.revokeAll.button": "すべて取り消す",
   "settings.sharing.revokeAll.confirm":
-    "まず vault 全体の共有が一時停止され、すべての端末がそれに従います。その後、Vault Nest が管理しているすべてのリンクが取り消され、該当するノートから share-url が削除されます。続行しますか？",
+    "まず vault 全体の共有が一時停止され、すべての端末がそれに従います。その後、Vault Nest が管理しているすべてのリンクが取り消され、該当するノートから sharelink が削除されます。続行しますか？",
   "settings.sharing.paused": "この vault の共有は一時停止中です。",
   "settings.sharing.resume": "共有を再開",
   "settings.sharing.scopeMissing":
@@ -266,12 +266,12 @@ const ja: Record<MessageKey, string> = {
   "settings.sharing.markerRestore": "設定を復元",
   "modal.sharing.enable.title": "ノート共有をオンにする",
   "modal.sharing.enable.body":
-    "• リンクを知っている人は誰でもノートを読めます。リンクを取り消しても、すでに読まれたり保存されたりした内容は取り戻せません。\n• 同期のたびに、コメント（%% … %%）やプロパティを含む最新の内容が公開されます。\n• Dropbox でリンクを削除すると、そのノートの「{key}」は false になり、share-url は削除されます。\n• share-url のないノートのファイルに Dropbox でリンクを作ると、Vault Nest がそのリンクを取り込み、「{key}」を true にして share-url を書き込みます。共有をやめるには、「{key}」を false にして share-url は残してください（リンクが取り消されます）。または Dropbox でリンクを削除してください。\n• Obsidian Publish などのツールで同じプロパティ名を使っている場合は、別の名前にしてください。リンクが削除されるとプロパティが false になり、そのサイトからもノートが取り下げられます。Dropbox で作ったリンクを取り込むと true になり、そのサイトにもノートが公開されます。",
+    "• リンクを知っている人は誰でもノートを読めます。リンクを取り消しても、すでに読まれたり保存されたりした内容は取り戻せません。\n• 同期のたびに、コメント（%% … %%）やプロパティを含む最新の内容が公開されます。\n• Dropbox でリンクを削除すると、そのノートの「{key}」は false になり、sharelink は削除されます。\n• sharelink のないノートのファイルに Dropbox でリンクを作ると、Vault Nest がそのリンクを取り込み、「{key}」を true にして sharelink を書き込みます。共有をやめるには、「{key}」を false にして sharelink は残してください（リンクが取り消されます）。または Dropbox でリンクを削除してください。\n• Obsidian Publish などのツールで同じプロパティ名を使っている場合は、別の名前にしてください。リンクが削除されるとプロパティが false になり、そのサイトからもノートが取り下げられます。Dropbox で作ったリンクを取り込むと true になり、そのサイトにもノートが公開されます。",
   "modal.sharing.reauth.body":
     "Vault Nest には Dropbox の共有権限が必要です。このあとブラウザが開きます。最初に接続したのと同じ Dropbox アカウントでサインインしてください。",
   "modal.sharing.preview.title": "この端末で初めての共有実行",
   "modal.sharing.preview.body":
-    "初回の実行では、{create} 件の新しいリンクを作成し、{adopt} 件の既存のリンクをそのまま引き継ぎ、Vault Nest が把握していない Dropbox の共有リンク {adoptPublish} 件を取り込んでそのノートの「{key}」を true にし、{revoke} 件のリンクを取り消し、{unpublish} 件のノートの「{key}」を false にし、{remove} 件のノートから share-url を削除します。",
+    "初回の実行では、{create} 件の新しいリンクを作成し、{adopt} 件の既存のリンクをそのまま引き継ぎ、Vault Nest が把握していない Dropbox の共有リンク {adoptPublish} 件を取り込んでそのノートの「{key}」を true にし、{revoke} 件のリンクを取り消し、{unpublish} 件のノートの「{key}」を false にし、{remove} 件のノートから sharelink を削除します。",
   "modal.disconnect.title": "Dropbox との接続を解除",
   "modal.disconnect.body":
     "接続を解除すると、Vault Nest は自分が作成したリンクを取り消せなくなります。先にすべてのリンクを取り消しますか？",
@@ -284,7 +284,7 @@ const ja: Record<MessageKey, string> = {
   "notice.sharing.unpublished":
     "Vault Nest: {count} 件のノート{names}の Dropbox リンクが存在しなくなったため、「{key}」を false にしました。これは Dropbox でリンクが削除されたときのほか、ノートの名前変更や複製のあとに起こることがあります。もう一度共有するには、「{key}」を true に戻してください。",
   "notice.sharing.adoptedPublished":
-    "Vault Nest: {count} 件のノート{names}に、Vault Nest が把握していない Dropbox の共有リンクがありました。これを取り込み、「{key}」を true にしました。これらのノートは Vault Nest で共有されます。Obsidian Publish などで同じプロパティ名を使っている場合は、そちらにも公開されます。避けるには、Vault Nest の設定でプロパティ名を変えてください。共有をやめるには、そのノートの「{key}」を false にして share-url は残すか、Dropbox でリンクを削除してください。",
+    "Vault Nest: {count} 件のノート{names}に、Vault Nest が把握していない Dropbox の共有リンクがありました。これを取り込み、「{key}」を true にしました。これらのノートは Vault Nest で共有されます。Obsidian Publish などで同じプロパティ名を使っている場合は、そちらにも公開されます。避けるには、Vault Nest の設定でプロパティ名を変えてください。共有をやめるには、そのノートの「{key}」を false にして sharelink は残すか、Dropbox でリンクを削除してください。",
   "notice.sharing.invalid":
     "Vault Nest: 「{name}」の「{key}」の値を true / false として読み取れませんでした。このノートは共有の対象外になります。",
   "notice.sharing.nonPublic":
