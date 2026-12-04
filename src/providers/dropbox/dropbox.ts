@@ -1462,7 +1462,7 @@ export function ensureOk(res: HttpResponse, endpoint: string): void {
     const retry = Number(headerOf(res, "retry-after") ?? "1");
     throw new ProviderError("rate-limited", "Dropbox rate limit", retry * 1000);
   }
-  let summary = "";
+  let summary: string;
   try {
     const parsed = JSON.parse(res.text) as { error_summary?: string };
     summary = parsed.error_summary ?? "";

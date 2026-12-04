@@ -582,7 +582,7 @@ async function merge(
   // Decode strictly: a lossy decode would corrupt non-UTF-8 content on
   // both sides. BOM is remembered and restored on the merged output.
   let outcome;
-  let bom = false;
+  let bom: boolean;
   try {
     // The merged result replaces the local file, so the local side's BOM
     // decides: if the user removed the BOM locally it stays removed.

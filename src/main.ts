@@ -691,7 +691,7 @@ export default class VaultNestPlugin extends Plugin {
   private async finishEnableSharing(): Promise<void> {
     const svc = this.service;
     if (!svc) return;
-    let res: Awaited<ReturnType<SyncService["inspectShares"]>> = null;
+    let res: Awaited<ReturnType<SyncService["inspectShares"]>>;
     try {
       // Preview as it will be after resuming (paused lowered).
       res = await svc.inspectShares({ paused: false });
