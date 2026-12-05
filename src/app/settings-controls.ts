@@ -4,6 +4,51 @@
  * Obsidian runtime so tests can cover them.
  */
 
+import type { BusyKind } from "./busy-state";
+
+/** CSS class of a control that shows its operation running; styles.css draws the spinner. */
+export const BUSY_CONTROL_CLASS = "vaultnest-busy-control";
+
+/** Settings controls that can show their own loading state. */
+export type BusyControlId =
+  | "connection"
+  | "sharing.enable"
+  | "sharing.paused"
+  | "resetLink"
+  | "trustLocal"
+  | "repairMarker"
+  | "sharing.markerLost"
+  | "sharing.triggerKey"
+  | "sharing.pending"
+  | "sharing.list"
+  | "sharing.revokeAll"
+  | "sharing.scopeMissing";
+
+/**
+ * Which running kinds each control shows as its loading state. The reauth
+ * button has none: scope-upgrade loads on the connection control.
+ */
+export const CONTROL_LOADING_KINDS: Readonly<Record<BusyControlId, readonly BusyKind[]>> = {
+  connection: ["connect", "scope-upgrade", "disconnect"],
+  "sharing.enable": ["sharing-enable", "sharing-disable"],
+  "sharing.paused": ["sharing-resume"],
+  resetLink: ["reset-link"],
+  trustLocal: ["trust-local"],
+  repairMarker: ["repair-marker"],
+  "sharing.markerLost": ["restore-marker"],
+  "sharing.triggerKey": ["trigger-key"],
+  "sharing.pending": ["approve-batch"],
+  "sharing.list": ["list-shares"],
+  "sharing.revokeAll": ["revoke-all"],
+  "sharing.scopeMissing": [],
+};
+
+/** The running kind whose loading `control` shows, or null when it shows none. */
+export function loadingKindFor(control: BusyControlId, running: readonly BusyKind[]): BusyKind | null {
+  const kinds = CONTROL_LOADING_KINDS[control];
+  return running.find((k) => kinds.includes(k)) ?? null;
+}
+
 /** Settings keys drawn as plain toggles (`control` definitions). */
 export const BOOL_CONTROL_KEYS = ["autoSync", "pausedOnThisDevice", "debugLog"] as const;
 export type BoolControlKey = (typeof BOOL_CONTROL_KEYS)[number];
@@ -46,6 +91,10 @@ export interface RowContext {
   sharingMarkerLost: boolean;
   sharingPaused: boolean;
   hasPendingBatches: boolean;
+  /** Running operations whose host row must stay drawn until they end. */
+  restoreMarkerRunning: boolean;
+  sharingResumeRunning: boolean;
+  approveBatchRunning: boolean;
 }
 
 export type RowId =
@@ -86,10 +135,10 @@ export const ROW_PLAN: ReadonlyArray<readonly [RowId, (c: RowContext) => boolean
   ["sharing.encryption", whenConnected((c) => c.hasSharing && c.shareBlockedByEncryption)],
   ["sharing.enable", whenConnected((c) => c.hasSharing)],
   ["sharing.scopeMissing", whenConnected((c) => c.hasSharing && c.sharingScopeBlocked)],
-  ["sharing.markerLost", whenConnected((c) => c.hasSharing && c.sharingOn && c.sharingMarkerLost)],
-  ["sharing.paused", whenConnected((c) => c.hasSharing && c.sharingOn && c.sharingPaused)],
+  ["sharing.markerLost", whenConnected((c) => c.hasSharing && c.sharingOn && (c.sharingMarkerLost || c.restoreMarkerRunning))],
+  ["sharing.paused", whenConnected((c) => c.hasSharing && c.sharingOn && (c.sharingPaused || c.sharingResumeRunning))],
   ["sharing.triggerKey", whenConnected((c) => c.hasSharing && c.sharingOn)],
-  ["sharing.pending", whenConnected((c) => c.hasSharing && c.sharingOn && c.hasPendingBatches)],
+  ["sharing.pending", whenConnected((c) => c.hasSharing && c.sharingOn && (c.hasPendingBatches || c.approveBatchRunning))],
   ["sharing.list", whenConnected((c) => c.hasSharing && c.sharingOn)],
   ["sharing.revokeAll", whenConnected((c) => c.hasSharing && c.sharingOn)],
   ["support.heading", () => true],
@@ -125,9 +174,6 @@ export interface PlannedGroup<D> {
 export type PlannedItem<D> = PlannedDefinition<D> | PlannedGroup<D>;
 
 export interface PageParts<D> {
-  /** Progress row of running operations; driven by them, not by the plan. */
-  busyRow: D;
-  busy: () => boolean;
   /**
    * One definition per plan row. The compiler enforces that every
    * DefinitionRowId has a definition here and that no other key exists.
@@ -152,7 +198,6 @@ export function planPageDefinitions<D extends { visible?: unknown }>(parts: Page
   const shown = (id: RowId): (() => boolean) => () => isRowShown(context(), id);
   const row = (id: DefinitionRowId): PlannedDefinition<D> => ({ ...rows[id], visible: shown(id) });
   return [
-    { ...parts.busyRow, visible: parts.busy },
     row("connection"),
     row("autoSync"),
     row("paused"),

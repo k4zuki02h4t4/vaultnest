@@ -9,6 +9,7 @@ import {
   TFile,
   WorkspaceLeaf,
   getLanguage,
+  type ButtonComponent,
   parseYaml,
   type SettingDefinition,
   type SettingDefinitionItem,
@@ -37,7 +38,10 @@ import { SettingsRefreshGate, computeSettingsSnapshot } from "./app/settings-ref
 import { makeGuardedAction } from "./app/guarded-action";
 import { BusyTracker, busyLabelKey, holdAfterRun, type BusyKind } from "./app/busy-state";
 import {
+  BUSY_CONTROL_CLASS,
   isBoolControlKey,
+  loadingKindFor,
+  type BusyControlId,
   isRowShown,
   planPageDefinitions,
   readBoolControl,
@@ -1538,6 +1542,7 @@ class VaultNestSettingTab extends PluginSettingTab {
     const plugin = this.plugin;
     const s = plugin.settings;
     const svc = plugin.syncService;
+    const running = plugin.busy.kinds();
     return {
       // The same live state the settings snapshot uses (TokenPresence).
       connected: plugin.hasStoredToken,
@@ -1548,6 +1553,10 @@ class VaultNestSettingTab extends PluginSettingTab {
       sharingMarkerLost: svc?.sharingMarkerLost ?? false,
       sharingPaused: s.sharingLastSeen?.paused ?? false,
       hasPendingBatches: (svc?.pendingShareBatches?.size ?? 0) > 0,
+      // A row that hosts a running operation stays drawn until it ends.
+      restoreMarkerRunning: running.includes("restore-marker"),
+      sharingResumeRunning: running.includes("sharing-resume"),
+      approveBatchRunning: running.includes("approve-batch"),
     };
   }
 
@@ -1578,11 +1587,14 @@ class VaultNestSettingTab extends PluginSettingTab {
     const on = (): boolean => s().sharingEnabled && s().sharingConfirmed;
     // Later refresh requests compare against the state built here.
     plugin.settingsGate.noteDrawn();
-    // What is running when this page is drawn. Every covered control is
-    // disabled meanwhile, so the user cannot start two operations at once;
-    // the handlers refuse a second start as well (the page redraws a moment
-    // late). The authorization callback is the exception: it carries a
-    // single-use code, so it always runs (BusyTracker.begin).
+    // What is running when this page is drawn. Covered controls are
+    // disabled meanwhile through busy / stopBusy below, so the user cannot
+    // start two operations at once; the handlers refuse a second start as
+    // well (the page redraws a moment late). A control that carries a held
+    // kind's loading state stays exactly as usable as busy / stopBusy leave
+    // it: stop-type controls remain the escape hatch during holds.
+    // The authorization callback is the exception: it carries a single-use
+    // code, so it always runs (BusyTracker.begin).
     // The debug-log, pause and auto-sync toggles stay usable: they only
     // store a setting and conflict with nothing that runs.
     const busyKinds = plugin.busy.kinds();
@@ -1591,21 +1603,19 @@ class VaultNestSettingTab extends PluginSettingTab {
     // usable while only a background hold runs: they are the way out when
     // a follow-up run went wrong. Only a foreground operation blocks them.
     const stopBusy = plugin.busy.isForegroundBusy();
-    const firstBusy = busyKinds[0];
-
-    // Shown only while something runs, in either connection state (Connect
-    // itself is an operation); planPageDefinitions attaches that predicate.
-    const busyRow: SettingDefinition = {
-      name: firstBusy ? t(locale, busyLabelKey(firstBusy)) : "",
-      searchable: false,
-      render: (setting) => {
-        // A native indeterminate <progress> (no value attribute): it
-        // follows the theme and stays until the operation ends.
-        setting.settingEl.setAttr("role", "status");
-        setting.controlEl.createEl("progress", {
-          attr: { "aria-label": setting.nameEl.textContent ?? "" },
-        });
-      },
+    // The control that started an operation shows it: busy label, spinner
+    // class and aria-busy. It never touches the disabled state: that stays
+    // whatever the button's own busy / stopBusy expression produced, so a
+    // stop-type control stays clickable during a background hold. Returns
+    // the button.
+    const applyLoading = (b: ButtonComponent, control: BusyControlId): ButtonComponent => {
+      const kind = loadingKindFor(control, busyKinds);
+      if (kind) {
+        b.setButtonText(t(locale, busyLabelKey(kind)));
+        b.buttonEl.addClass(BUSY_CONTROL_CLASS);
+        b.buttonEl.setAttribute("aria-busy", "true");
+      }
+      return b;
     };
 
     const guarded = makeGuardedAction({
@@ -1623,7 +1633,7 @@ class VaultNestSettingTab extends PluginSettingTab {
       render: (setting) => {
         const renderButton = (connected: boolean): void => {
           if (connected) {
-            setting.addButton((b) =>
+            setting.addButton((b) => {
               b
                 .setButtonText(t(locale, "settings.disconnect"))
                 .setDisabled(stopBusy)
@@ -1635,17 +1645,19 @@ class VaultNestSettingTab extends PluginSettingTab {
                     b.setDisabled(false);
                     plugin.settingsGate.force();
                   }
-                }),
-            );
+                });
+              applyLoading(b, "connection");
+            });
           } else {
-            setting.addButton((b) =>
+            setting.addButton((b) => {
               b
                 .setButtonText(t(locale, "settings.connect"))
                 .setDisabled(busy)
                 .onClick(async () => {
                   await plugin.runBusy("connect", () => plugin.beginConnection());
-                }),
-            );
+                });
+              applyLoading(b, "connection");
+            });
           }
         };
         // The state resolves asynchronously; if the token store cannot be
@@ -1661,8 +1673,9 @@ class VaultNestSettingTab extends PluginSettingTab {
       name: t(locale, "settings.resetLink"),
       desc: t(locale, "settings.resetLink.desc"),
       render: (setting) => {
-        setting.addButton((b) =>
-          b.setButtonText(t(locale, "settings.resetLink.button")).setDisabled(busy).onClick(async () => {
+        setting.addButton((b) => {
+          applyLoading(b.setButtonText(t(locale, "settings.resetLink.button")).setDisabled(busy), "resetLink");
+          b.onClick(async () => {
             if (!plugin.syncService) {
               new Notice(t(locale, "notice.notConnected"));
               return;
@@ -1681,8 +1694,8 @@ class VaultNestSettingTab extends PluginSettingTab {
                 new Notice(t(locale, "notice.resolutionFailed"), 8000);
               }
             });
-          }),
-        );
+          });
+        });
       },
     };
 
@@ -1690,8 +1703,9 @@ class VaultNestSettingTab extends PluginSettingTab {
       name: t(locale, "settings.trustLocal"),
       desc: t(locale, "settings.trustLocal.desc"),
       render: (setting) => {
-        setting.addButton((b) =>
-          b.setButtonText(t(locale, "settings.trustLocal.button")).setDisabled(busy).onClick(() => {
+        setting.addButton((b) => {
+          applyLoading(b.setButtonText(t(locale, "settings.trustLocal.button")).setDisabled(busy), "trustLocal");
+          b.onClick(() => {
             if (!plugin.syncService) {
               new Notice(t(locale, "notice.notConnected"));
               return;
@@ -1720,8 +1734,8 @@ class VaultNestSettingTab extends PluginSettingTab {
                 });
               },
             ).open();
-          }),
-        );
+          });
+        });
       },
     };
 
@@ -1729,8 +1743,9 @@ class VaultNestSettingTab extends PluginSettingTab {
       name: t(locale, "settings.repairMarker"),
       desc: t(locale, "settings.repairMarker.desc"),
       render: (setting) => {
-        setting.addButton((b) =>
-          b.setButtonText(t(locale, "settings.repairMarker.button")).setDisabled(busy).onClick(async () => {
+        setting.addButton((b) => {
+          applyLoading(b.setButtonText(t(locale, "settings.repairMarker.button")).setDisabled(busy), "repairMarker");
+          b.onClick(async () => {
             if (!plugin.syncService) {
               new Notice(t(locale, "notice.notConnected"));
               return;
@@ -1751,8 +1766,8 @@ class VaultNestSettingTab extends PluginSettingTab {
                 new Notice(t(locale, "notice.resolutionFailed"), 8000);
               }
             });
-          }),
-        );
+          });
+        });
       },
     };
 
@@ -1771,6 +1786,13 @@ class VaultNestSettingTab extends PluginSettingTab {
             // Turning sharing off is a stop-type action; turning it on is not.
             if ((on() ? stopBusy : busy) || plugin.syncService?.shareBlockedByEncryption()) {
               toggle.setDisabled(true);
+            }
+            // Its own operation shows as loading (spinner, aria-busy). The
+            // disabled state stays as above, so turning sharing off remains
+            // possible during a sharing-enable hold.
+            if (loadingKindFor("sharing.enable", busyKinds)) {
+              toggle.toggleEl.addClass(BUSY_CONTROL_CLASS);
+              toggle.toggleEl.setAttribute("aria-busy", "true");
             }
             toggle.onChange((value) => {
               void guarded(async () => {
@@ -1801,7 +1823,7 @@ class VaultNestSettingTab extends PluginSettingTab {
         name: t(locale, "settings.sharing.markerLost"),
         render: (setting) => {
           setting.addButton((b) =>
-            b.setButtonText(t(locale, "settings.sharing.markerRestore")).setDisabled(busy).onClick(() => {
+            applyLoading(b.setButtonText(t(locale, "settings.sharing.markerRestore")).setDisabled(busy), "sharing.markerLost").onClick(() => {
               void guarded(async () => {
                 const r = await plugin.syncService?.restoreSharingMarker();
                 if (r === "written") new Notice(t(locale, "notice.sharing.markerRestored"));
@@ -1817,7 +1839,7 @@ class VaultNestSettingTab extends PluginSettingTab {
         name: t(locale, "settings.sharing.paused"),
         render: (setting) => {
           setting.addButton((b) =>
-            b.setButtonText(t(locale, "settings.sharing.resume")).setDisabled(busy).onClick(() => {
+            applyLoading(b.setButtonText(t(locale, "settings.sharing.resume")).setDisabled(busy), "sharing.paused").onClick(() => {
               void guarded(() => plugin.startEnableSharing("sharing-resume"), "sharing-resume");
             }),
           );
@@ -1841,7 +1863,7 @@ class VaultNestSettingTab extends PluginSettingTab {
               text.inputEl.addEventListener("blur", () => plugin.settingsGate.flushDeferred());
             })
             .addButton((b) =>
-              b.setButtonText(t(locale, "settings.sharing.triggerKey.apply")).setDisabled(busy).onClick(() => {
+              applyLoading(b.setButtonText(t(locale, "settings.sharing.triggerKey.apply")).setDisabled(busy), "sharing.triggerKey").onClick(() => {
                 void guarded(async () => {
                   await plugin.changeTriggerKey(this.triggerDraft ?? "");
                   if (this.triggerDraft === plugin.currentTriggerKey()) this.triggerDraft = null;
@@ -1854,7 +1876,19 @@ class VaultNestSettingTab extends PluginSettingTab {
         name: t(locale, "settings.sharing.pending.approve"),
         render: (setting) => {
           const batches = plugin.syncService?.pendingShareBatches;
-          if (!batches) return;
+          if (!batches || batches.size === 0) {
+            // Batches are consumed but the follow-on run still hosts here:
+            // one approve button in its loading state keeps the row's control.
+            if (loadingKindFor("sharing.pending", busyKinds)) {
+              setting.addButton((b) =>
+                applyLoading(
+                  b.setButtonText(t(locale, "settings.sharing.pending.approve")).setDisabled(busy),
+                  "sharing.pending",
+                ),
+              );
+            }
+            return;
+          }
           const lines: string[] = [];
           for (const [kind, items] of batches) {
             lines.push(
@@ -1867,12 +1901,14 @@ class VaultNestSettingTab extends PluginSettingTab {
               ),
             );
             setting.addButton((b) =>
-              b
-                .setButtonText(
-                  `${t(locale, "settings.sharing.pending.approve")} (${kind === "create" ? "+" : "−"}${items.length})`,
-                )
-                .setDisabled(busy)
-                .onClick(() => {
+              applyLoading(
+                b
+                  .setButtonText(
+                    `${t(locale, "settings.sharing.pending.approve")} (${kind === "create" ? "+" : "−"}${items.length})`,
+                  )
+                  .setDisabled(busy),
+                "sharing.pending",
+              ).onClick(() => {
                   void guarded(async () => {
                     await plugin.syncService?.approveShareBatch(kind);
                     holdAfterRun(plugin.busy, plugin.syncService, "approve-batch");
@@ -1889,7 +1925,7 @@ class VaultNestSettingTab extends PluginSettingTab {
         render: (setting) => {
           const listEl = setting.descEl.createDiv();
           setting.addButton((b) =>
-            b.setButtonText(t(locale, "settings.sharing.list.load")).setDisabled(busy).onClick(async () => {
+            applyLoading(b.setButtonText(t(locale, "settings.sharing.list.load")).setDisabled(busy), "sharing.list").onClick(async () => {
               const svc = plugin.syncService;
               if (!svc) {
                 new Notice(t(locale, "notice.notConnected"));
@@ -1945,7 +1981,7 @@ class VaultNestSettingTab extends PluginSettingTab {
         desc: t(locale, "settings.sharing.revokeAll.desc"),
         render: (setting) => {
           setting.addButton((b) =>
-            b.setButtonText(t(locale, "settings.sharing.revokeAll.button")).setDisabled(stopBusy).onClick(async () => {
+            applyLoading(b.setButtonText(t(locale, "settings.sharing.revokeAll.button")).setDisabled(stopBusy), "sharing.revokeAll").onClick(async () => {
               const ok = await plugin.ask(
                 t(locale, "settings.sharing.revokeAll"),
                 t(locale, "settings.sharing.revokeAll.confirm"),
@@ -1963,8 +1999,6 @@ class VaultNestSettingTab extends PluginSettingTab {
     // Typed as the helper's output so a definition added here directly,
     // without the plan's `visible`, fails typechecking.
     const page: PlannedItem<SettingDefinition>[] = planPageDefinitions<SettingDefinition>({
-      busyRow,
-      busy: () => busy,
       context: () => this.rowContext(),
       headings: {
         sharing: t(locale, "settings.sharing.heading"),

@@ -19,6 +19,9 @@ const ctx = (over: Partial<RowContext> = {}): RowContext => ({
   sharingMarkerLost: false,
   sharingPaused: false,
   hasPendingBatches: false,
+  restoreMarkerRunning: false,
+  sharingResumeRunning: false,
+  approveBatchRunning: false,
   ...over,
 });
 

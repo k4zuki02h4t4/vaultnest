@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ROW_PLAN,
   planPageDefinitions,
+  visibleRows,
   type DefinitionRowId,
   type PlannedGroup,
   type PlannedItem,
@@ -17,6 +18,9 @@ const ctx = (over: Partial<RowContext> = {}): RowContext => ({
   sharingMarkerLost: false,
   sharingPaused: false,
   hasPendingBatches: false,
+  restoreMarkerRunning: false,
+  sharingResumeRunning: false,
+  approveBatchRunning: false,
   ...over,
 });
 
@@ -34,13 +38,11 @@ const ROW_IDS = ROW_PLAN.map(([id]) => id).filter(
 const isGroup = (item: PlannedItem<Def>): item is PlannedGroup<Def> =>
   "type" in item && item.type === "group";
 
-function page(c: RowContext, busy = false): PlannedItem<Def>[] {
+function page(c: RowContext): PlannedItem<Def>[] {
   const rows = Object.fromEntries(
     ROW_IDS.map((id) => [id, { name: id, visible: () => true }]),
   ) as Record<DefinitionRowId, Def>;
   return planPageDefinitions<Def>({
-    busyRow: { name: "busy" },
-    busy: () => busy,
     context: () => c,
     headings: { sharing: "heading:sharing", support: "heading:support" },
     rows,
@@ -111,6 +113,25 @@ describe("settings page definitions", () => {
     ]);
   });
 
+  it("a row hosting a running operation stays drawn until it ends", () => {
+    const base = { hasSharing: true, sharingOn: true };
+    const cases: [string, Partial<RowContext>][] = [
+      ["sharing.markerLost", { restoreMarkerRunning: true }],
+      ["sharing.paused", { sharingResumeRunning: true }],
+      ["sharing.pending", { approveBatchRunning: true }],
+    ];
+    for (const [id, running] of cases) {
+      // Base condition false, kind running: drawn.
+      expect(effective(page(ctx({ ...base, ...running })))).toContain(id);
+      // Neither: hidden.
+      expect(effective(page(ctx(base)))).not.toContain(id);
+    }
+    // The running flag alone does not bring the row back without sharing on.
+    expect(effective(page(ctx({ hasSharing: true, restoreMarkerRunning: true })))).not.toContain(
+      "sharing.markerLost",
+    );
+  });
+
   it("connected with sharing on: the sharing group follows the plan", () => {
     const c = ctx({ hasSharing: true, sharingOn: true, hasPendingBatches: true });
     expect(effective(page(c))).toEqual([
@@ -131,11 +152,23 @@ describe("settings page definitions", () => {
     ]);
   });
 
-  it("the busy row shows while an operation runs, in both connection states", () => {
-    expect(effective(page(ctx({ connected: false }), true))[0]).toBe("busy");
-    expect(effective(page(ctx(), true))[0]).toBe("busy");
-    expect(effective(page(ctx({ connected: false }))).includes("busy")).toBe(false);
-    expect(effective(page(ctx())).includes("busy")).toBe(false);
+  it("the page has no busy row: in every state the drawn definitions are exactly the plan rows", () => {
+    for (const connected of [false, true]) {
+      const c = ctx({ connected });
+      const items = page(c);
+      expect(everyDefinition(items).some((d) => d.label === "busy")).toBe(false);
+      // The first drawn item is the connection row, busy or idle.
+      expect(items[0]).toMatchObject({ name: "connection" });
+      expect(effective(items).includes("busy")).toBe(false);
+      const expected = visibleRows(c).map((id) =>
+        id === "sharing.heading" ? "heading:sharing" : id === "support.heading" ? "heading:support" : id,
+      );
+      expect(effective(items)).toEqual(expected);
+    }
+    // Top level: the definitions of the plan plus the two groups, nothing else.
+    expect(page(ctx()).length).toBe(
+      ROW_PLAN.filter(([id]) => !id.startsWith("sharing.") && id !== "support.heading" && id !== "debugLog").length + 2,
+    );
   });
 
   it("with every plan condition true, the layout lists every plan row in plan order", () => {
