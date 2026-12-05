@@ -1789,13 +1789,16 @@ class VaultNestSettingTab extends PluginSettingTab {
               toggle.setDisabled(true);
             }
             // Its own operation shows as loading: the toggle is marked
-            // aria-busy synchronously, and the live name element gets the
-            // busy label plus a self-contained SMIL spinner (inline SVG, no
-            // CSS) in a microtask, so it lands after the framework applies
-            // the row name in the same render pass. The page rebuilds when
-            // the operation ends, which restores the plain label. The
-            // disabled state stays as above, so turning sharing off remains
-            // possible during a sharing-enable hold.
+            // aria-busy synchronously. In a microtask (so it lands after the
+            // framework applies the row name in the same render pass) the
+            // live name element gets the busy label, and the toggle switch
+            // itself is replaced by a self-contained SMIL spinner (inline
+            // SVG, no CSS) inserted in its place, with the toggle hidden.
+            // The page rebuilds when the operation ends, which restores the
+            // plain label and the toggle. While the operation runs, the
+            // switch is replaced, so this row cannot turn sharing off until
+            // the operation ends; the separate stop-type controls stay
+            // available during a hold.
             if (sharingEnableKind) {
               const busyKind = sharingEnableKind;
               toggle.toggleEl.setAttribute("aria-busy", "true");
@@ -1805,8 +1808,8 @@ class VaultNestSettingTab extends PluginSettingTab {
                 const svgNs = "http://www.w3.org/2000/svg";
                 const svg = activeDocument.createElementNS(svgNs, "svg");
                 svg.setAttribute("viewBox", "0 0 24 24");
-                svg.setAttribute("width", "14");
-                svg.setAttribute("height", "14");
+                svg.setAttribute("width", "20");
+                svg.setAttribute("height", "20");
                 svg.setAttribute("fill", "none");
                 svg.setAttribute("stroke", "currentColor");
                 svg.setAttribute("stroke-width", "2");
@@ -1829,8 +1832,11 @@ class VaultNestSettingTab extends PluginSettingTab {
                 g.appendChild(circle);
                 g.appendChild(spin);
                 svg.appendChild(g);
-                setting.nameEl.appendChild(activeDocument.createTextNode(" "));
-                setting.nameEl.appendChild(svg);
+                const toggleEl = toggle.toggleEl;
+                if (toggleEl.parentElement) {
+                  toggleEl.parentElement.insertBefore(svg, toggleEl);
+                  toggleEl.hide();
+                }
               });
             }
             toggle.onChange((value) => {

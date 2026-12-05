@@ -63,7 +63,7 @@ describe("kind to control mapping", () => {
     expect(loadingKindFor("sharing.list", ["sharing-resume", "list-shares"])).toBe("list-shares");
   });
 
-  it("sharing.enable keeps the plain name and sets the live nameEl when busy", () => {
+  it("sharing.enable keeps the plain name, sets the live nameEl and replaces the toggle with a spinner when busy", () => {
     const src = readFileSync(resolve(__dirname, "..", "src", "main.ts"), "utf8");
     const start = src.indexOf('"sharing.enable": {');
     expect(start).toBeGreaterThan(-1);
@@ -74,6 +74,9 @@ describe("kind to control mapping", () => {
     expect(region).toMatch(/nameEl\.textContent = t\(locale, busyLabelKey\(/);
     expect(region).toContain("queueMicrotask(");
     expect(region).toContain("animateTransform");
+    expect(region).toContain("insertBefore(");
+    expect(region).toContain("toggleEl.hide()");
+    expect(region).not.toContain("nameEl.appendChild");
   });
 
   it("the reauth button has no loading kinds of its own", () => {
