@@ -97,7 +97,7 @@ const en = {
   "settings.repairMarker.button": "Repair marker",
   "settings.sharing.heading": "Note sharing links",
   "settings.support.heading": "Support",
-  "settings.sharing.enable": "Share notes with public links",
+  "settings.sharing.enable": "Create share links",
   "settings.sharing.enable.desc":
     "Creates a Dropbox link for each note whose '{key}' property is true, and writes the link to the note's sharelink property. Turning this off does not revoke existing links: they stay public. To revoke them, use \"Revoke all links\" below before turning this off.",
   "settings.sharing.encryption": "Sharing is unavailable while encryption is on.",
@@ -292,7 +292,7 @@ const ja: Record<MessageKey, string> = {
   "settings.repairMarker.button": "マーカーを修復",
   "settings.sharing.heading": "ノートの共有リンク",
   "settings.support.heading": "サポート",
-  "settings.sharing.enable": "公開リンクでノートを共有",
+  "settings.sharing.enable": "共有リンクを作成",
   "settings.sharing.enable.desc":
     "「{key}」プロパティが true のノートごとに Dropbox リンクを作成し、そのノートの sharelink プロパティにリンクを書き込みます。この設定をオフにしても既存のリンクは取り消されず、公開されたままになります。取り消すには、オフにする前に下の「すべてのリンクを取り消す」を使ってください。",
   "settings.sharing.encryption": "暗号化が有効な間は、共有は使えません。",

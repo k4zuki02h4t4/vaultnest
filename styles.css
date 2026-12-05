@@ -1,0 +1,9 @@
+/*
+  Vault Nest styles. Obsidian loads this file automatically when the
+  plugin is enabled; it is attached to every GitHub release.
+*/
+
+/* Modal bodies: keep the authored line structure (list indentation). */
+.vaultnest-modal-body {
+  white-space: pre-wrap;
+}

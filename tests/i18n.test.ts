@@ -9,6 +9,12 @@ describe("dictionaries", () => {
     expect(Object.keys(dicts.ja).sort()).toEqual(Object.keys(dicts.en).sort());
   });
 
+  // The toggle creates links (it does not publish notes); the label says so.
+  it("pins the sharing enable toggle label", () => {
+    expect(dicts.en["settings.sharing.enable"]).toBe("Create share links");
+    expect(dicts.ja["settings.sharing.enable"]).toBe("共有リンクを作成");
+  });
+
   it("en and ja use the same placeholders for every key", () => {
     for (const key of Object.keys(dicts.en) as Array<keyof typeof dicts.en>) {
       expect(placeholders(dicts.ja[key]), key).toEqual(placeholders(dicts.en[key]));

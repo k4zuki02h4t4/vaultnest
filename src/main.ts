@@ -15,6 +15,7 @@ import {
 } from "obsidian";
 import { RenameJournal } from "./engine/move";
 import { massDeletionBody } from "./app/guard-copy";
+import { renderModalBody } from "./app/modal-body";
 import { DeleteWitnessLog } from "./engine/witness";
 import { IndexedDbWitnessPersistence } from "./app/witness-store";
 import { normalizePath, pathKey } from "./engine/paths";
@@ -917,8 +918,9 @@ export default class VaultNestPlugin extends Plugin {
       ] as const
     )
       .filter(([, paths]) => paths.length > 0)
-      .map(([kind, paths]) => `${kind}:\n${paths.slice(0, 50).map((p) => `  ${p}`).join("\n")}${paths.length > 50 ? "\n  …" : ""}`)
-      .join("\n");
+      // Newlines in a path must not forge extra lines/paragraphs in the confirmation.
+      .map(([kind, paths]) => `${kind}:\n${paths.slice(0, 50).map((p) => `  ${p.replace(/[\r\n]+/g, " ")}`).join("\n")}${paths.length > 50 ? "\n  …" : ""}`)
+      .join("\n\n");
     const body =
       tf(this.locale, "modal.sharing.preview.body", {
         create: create.length,
@@ -1461,7 +1463,7 @@ class ConfirmModal extends Modal {
 
   override onOpen(): void {
     this.titleEl.setText(this.title);
-    this.contentEl.createEl("p", { text: this.body });
+    renderModalBody(this.contentEl, this.body);
     new Setting(this.contentEl)
       .addButton((b) =>
         b.setButtonText(t(appLocale(), "modal.cancel")).onClick(() => {
@@ -1504,7 +1506,7 @@ class ChoiceModal<V extends string> extends Modal {
 
   override onOpen(): void {
     this.titleEl.setText(this.title);
-    this.contentEl.createEl("p", { text: this.body });
+    renderModalBody(this.contentEl, this.body);
     const row = new Setting(this.contentEl);
     row.addButton((b) =>
       b.setButtonText(t(appLocale(), "modal.cancel")).onClick(() => this.close()),
