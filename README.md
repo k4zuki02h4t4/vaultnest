@@ -101,7 +101,7 @@ If you are updating from version 0.1.x, the first sync moves the files that were
 
 When Vault Nest stops syncing for safety, a notice explains why. The settings page offers recovery actions for each situation.
 
-- Reset the link: forgets this device's sync state and links again from scratch. Nothing is deleted, and the next sync only merges and copies
+- Repair sync: erases this device's sync information and syncs again from scratch. No files are deleted; the next sync merges and copies
 - Trust this device's files: for when you really did delete many files on this device. The current local files become the truth, and the deletions are reflected to other devices (the mass deletion confirmation still applies)
 - Repair the marker file: rewrites the remote marker file (`.vaultnest.json`) as this vault's marker when it can no longer be read
 
