@@ -72,6 +72,8 @@ describe("kind to control mapping", () => {
     const region = src.slice(start, end);
     expect(region).toContain('name: t(locale, "settings.sharing.enable")');
     expect(region).toMatch(/nameEl\.textContent = t\(locale, busyLabelKey\(/);
+    expect(region).toContain("queueMicrotask(");
+    expect(region).toContain("animateTransform");
   });
 
   it("the reauth button has no loading kinds of its own", () => {

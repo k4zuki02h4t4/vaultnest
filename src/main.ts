@@ -1788,15 +1788,50 @@ class VaultNestSettingTab extends PluginSettingTab {
             if ((on() ? stopBusy : busy) || plugin.syncService?.shareBlockedByEncryption()) {
               toggle.setDisabled(true);
             }
-            // Its own operation shows as loading: the live name element
-            // gets the busy label (the toggle analogue of setButtonText)
-            // and the toggle is marked aria-busy. The page rebuilds when
+            // Its own operation shows as loading: the toggle is marked
+            // aria-busy synchronously, and the live name element gets the
+            // busy label plus a self-contained SMIL spinner (inline SVG, no
+            // CSS) in a microtask, so it lands after the framework applies
+            // the row name in the same render pass. The page rebuilds when
             // the operation ends, which restores the plain label. The
             // disabled state stays as above, so turning sharing off remains
             // possible during a sharing-enable hold.
             if (sharingEnableKind) {
-              setting.nameEl.textContent = t(locale, busyLabelKey(sharingEnableKind));
+              const busyKind = sharingEnableKind;
               toggle.toggleEl.setAttribute("aria-busy", "true");
+              queueMicrotask(() => {
+                // textContent assignment clears children, so set it first.
+                setting.nameEl.textContent = t(locale, busyLabelKey(busyKind));
+                const svgNs = "http://www.w3.org/2000/svg";
+                const svg = activeDocument.createElementNS(svgNs, "svg");
+                svg.setAttribute("viewBox", "0 0 24 24");
+                svg.setAttribute("width", "14");
+                svg.setAttribute("height", "14");
+                svg.setAttribute("fill", "none");
+                svg.setAttribute("stroke", "currentColor");
+                svg.setAttribute("stroke-width", "2");
+                svg.setAttribute("stroke-linecap", "round");
+                svg.setAttribute("aria-hidden", "true");
+                const g = activeDocument.createElementNS(svgNs, "g");
+                const circle = activeDocument.createElementNS(svgNs, "circle");
+                circle.setAttribute("cx", "12");
+                circle.setAttribute("cy", "12");
+                circle.setAttribute("r", "9");
+                circle.setAttribute("pathLength", "100");
+                circle.setAttribute("stroke-dasharray", "75 25");
+                const spin = activeDocument.createElementNS(svgNs, "animateTransform");
+                spin.setAttribute("attributeName", "transform");
+                spin.setAttribute("type", "rotate");
+                spin.setAttribute("from", "0 12 12");
+                spin.setAttribute("to", "360 12 12");
+                spin.setAttribute("dur", "1s");
+                spin.setAttribute("repeatCount", "indefinite");
+                g.appendChild(circle);
+                g.appendChild(spin);
+                svg.appendChild(g);
+                setting.nameEl.appendChild(activeDocument.createTextNode(" "));
+                setting.nameEl.appendChild(svg);
+              });
             }
             toggle.onChange((value) => {
               void guarded(async () => {
