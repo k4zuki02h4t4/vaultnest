@@ -585,6 +585,7 @@ export class SyncService {
    *  and the current loop drains without iterating again (review R5-M1). */
   dispose(): void {
     this.disposed = true;
+    this.signalDisposed();
     if (this.shareRetryTimer !== null) {
       window.clearTimeout(this.shareRetryTimer);
       this.shareRetryTimer = null;
@@ -597,6 +598,37 @@ export class SyncService {
     if (this.resolutionPromise) await this.resolutionPromise;
     await this.waitForIdle();
   }
+
+  /**
+   * Resolves when the run loop has exited and no halt resolution is in
+   * progress, or when this service is disposed. Unlike whenIdle() it
+   * follows a run that a resolution starts when it ends, so a caller that
+   * asked for a run is told when everything that run set off is over.
+   */
+  async whenRunSettled(): Promise<void> {
+    // Every wait races the dispose signal, so a run stuck on a provider
+    // call that never returns cannot hold the caller past a disconnect or
+    // rebuild. A rejected run is not this method's concern: it never throws.
+    try {
+      while (!this.disposed) {
+        if (this.running && this.loopPromise) {
+          await Promise.race([this.loopPromise, this.disposedSignal]);
+        } else if (this.resolving && this.resolutionPromise) {
+          await Promise.race([this.resolutionPromise, this.disposedSignal]);
+        } else {
+          return;
+        }
+      }
+    } catch {
+      // Settled is settled, however the run ended.
+    }
+  }
+
+  /** Resolves when dispose() is called. Never rejects. */
+  private signalDisposed!: () => void;
+  private readonly disposedSignal = new Promise<void>((resolve) => {
+    this.signalDisposed = resolve;
+  });
 
   private resolutionPromise: Promise<void> | null = null;
   private resolutionDone: (() => void) | null = null;

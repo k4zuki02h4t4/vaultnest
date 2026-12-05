@@ -44,6 +44,8 @@ export interface SnapshotState {
   shareBlockedByEncryption: boolean;
   sharingMarkerLost: boolean;
   pendingShareBatches: ReadonlyArray<readonly [string, number]>;
+  /** Kinds of the settings operations running now (see busy-state.ts). */
+  busy?: readonly string[];
 }
 
 /** A string that changes exactly when what the settings page shows changes. */
@@ -64,6 +66,7 @@ export function computeSettingsSnapshot(s: SnapshotSettings, st: SnapshotState):
     st.shareBlockedByEncryption,
     st.sharingMarkerLost,
     st.pendingShareBatches.map(([k, n]) => [k, n]),
+    st.busy ?? [],
   ]);
 }
 
@@ -81,7 +84,7 @@ export class SettingsRefreshGate {
     private readonly delayMs = 300,
     private readonly timers: RefreshTimers = realTimers,
     /** True while a rebuild would disturb the user (a text field has focus). */
-    private readonly isBusy: () => boolean = () => false,
+    private readonly isUserTyping: () => boolean = () => false,
   ) {}
 
   private deferred = false;
@@ -98,7 +101,7 @@ export class SettingsRefreshGate {
       this.timer = null;
       if (!this.isOpen()) return;
       if (this.snapshot() === this.lastDrawn) return;
-      if (this.isBusy()) {
+      if (this.isUserTyping()) {
         // Keep the request; flushDeferred() replays it once the user is done.
         this.deferred = true;
         return;

@@ -34,6 +34,7 @@ import {
 } from "./app/settings";
 import { SettingsRefreshGate, computeSettingsSnapshot } from "./app/settings-refresh";
 import { makeGuardedAction } from "./app/guarded-action";
+import { BusyTracker, busyLabelKey, holdAfterRun, type BusyKind } from "./app/busy-state";
 import {
   isBoolControlKey,
   readBoolControl,
@@ -56,6 +57,7 @@ import {
   startAuthorization,
   type AccountRefusal,
   type AuthPurpose,
+  type EnableKind,
   type PendingAuth,
 } from "./app/sharing-auth";
 import { FileVersionStore } from "./app/version-store";
@@ -121,6 +123,11 @@ export default class VaultNestPlugin extends Plugin {
     undefined,
     () => this.settingTab?.hasTextFocus() ?? false,
   );
+  /**
+   * Settings operations in progress. Held here (not on the tab) so a
+   * reopened tab still shows them; every change asks the gate for a redraw.
+   */
+  readonly busy = new BusyTracker(() => this.settingsGate.request());
   /** Last known "a token is stored"; read by the settings snapshot.
    *  Written only through this object (see token-presence.ts). */
   private readonly tokenPresence = new TokenPresence(
@@ -220,10 +227,23 @@ export default class VaultNestPlugin extends Plugin {
       }
       const code = params["code"];
       if (code) {
-        if (pending.purpose === "sharing-scope") {
-          await this.completeScopeUpgrade(code, pending.verifier, pending.continueEnable);
-        } else {
-          await this.completeConnection(code, pending.verifier);
+        // begin(), not tryBegin(): the code is single use, so this flow
+        // is never refused because something else is running.
+        const scope = pending.purpose === "sharing-scope";
+        const done = this.busy.begin(scope ? "scope-upgrade" : "connect");
+        try {
+          if (scope) {
+            await this.completeScopeUpgrade(
+              code,
+              pending.verifier,
+              pending.continueEnable,
+              pending.enableKind,
+            );
+          } else {
+            await this.completeConnection(code, pending.verifier);
+          }
+        } finally {
+          done();
         }
       }
     });
@@ -357,6 +377,7 @@ export default class VaultNestPlugin extends Plugin {
     this.service = null;
     old?.dispose();
     this.pendingAuth = null;
+    this.settingsGate.cancel();
     this.logger.info("Vault nest unloaded");
   }
 
@@ -404,7 +425,7 @@ export default class VaultNestPlugin extends Plugin {
   /** The one launch seam: replaces any pending flow (and its intent), opens the browser. */
   private async launchAuthorization(
     purpose: AuthPurpose,
-    opts: { continueEnable?: boolean } = {},
+    opts: { continueEnable?: boolean; enableKind?: EnableKind } = {},
   ): Promise<void> {
     // Launch failures (e.g. crypto.subtle unavailable) go to the normal
     // failure surface; callers may fire-and-forget this without leaving
@@ -601,7 +622,26 @@ export default class VaultNestPlugin extends Plugin {
       pendingShareBatches: [...(svc?.pendingShareBatches ?? [])].map(
         ([k, v]) => [k, v.length] as const,
       ),
+      busy: this.busy.kinds(),
     });
+  }
+
+  /**
+   * Run a settings action that is not a guarded one under the busy
+   * tracker. Refused with a notice while another operation runs; errors
+   * pass through to the caller after the busy state is cleared.
+   */
+  async runBusy(kind: BusyKind, fn: () => Promise<void>): Promise<void> {
+    const done = this.busy.tryBegin(kind);
+    if (!done) {
+      new Notice(t(this.locale, "notice.busy"));
+      return;
+    }
+    try {
+      await fn();
+    } finally {
+      done();
+    }
   }
 
   /** Ask a yes/no question in a modal. */
@@ -695,7 +735,9 @@ export default class VaultNestPlugin extends Plugin {
    * Migration fallback (9.2): a connection made before sharing scopes
    * joined the connect step re-runs the same full-scope PKCE flow once.
    */
-  async beginScopeUpgrade(opts: { continueEnable?: boolean } = {}): Promise<void> {
+  async beginScopeUpgrade(
+    opts: { continueEnable?: boolean; enableKind?: EnableKind } = {},
+  ): Promise<void> {
     // The same step decision as startEnableSharing, so every entry point
     // (including the settings Reconnect button) avoids a doomed round
     // trip. startEnableSharing only gets here with "reconnect-once", so
@@ -718,7 +760,7 @@ export default class VaultNestPlugin extends Plugin {
       this.settingsGate.request();
       // The enablement was decided before the token changed under it:
       // carry on instead of dropping it silently.
-      if (opts.continueEnable) await this.finishEnableSharing();
+      if (opts.continueEnable) await this.finishEnableSharing(opts.enableKind);
       return;
     }
     await this.launchAuthorization("sharing-scope", opts);
@@ -734,6 +776,7 @@ export default class VaultNestPlugin extends Plugin {
     code: string,
     verifier: string,
     continueEnable = false,
+    enableKind: EnableKind = "sharing-enable",
   ): Promise<void> {
     const old = this.service;
     this.service = null;
@@ -778,9 +821,10 @@ export default class VaultNestPlugin extends Plugin {
       await this.saveSettings();
       await this.rebuildService();
       if (continueEnable) {
-        await this.finishEnableSharing();
+        await this.finishEnableSharing(enableKind);
       } else {
         this.kickSharePhase("sharing-scope-granted");
+        holdAfterRun(this.busy, this.service, "scope-upgrade");
       }
     } catch {
       new Notice(t(this.locale, "notice.authFollowUpFailed"), 10_000);
@@ -802,7 +846,7 @@ export default class VaultNestPlugin extends Plugin {
    * the preview of the first run. Any cancellation leaves sharing off.
    * Also the "resume sharing" path while the vault is paused.
    */
-  async startEnableSharing(): Promise<void> {
+  async startEnableSharing(kind: EnableKind = "sharing-enable"): Promise<void> {
     const svc = this.service;
     if (!svc || !svc.hasSharing()) {
       new Notice(t(this.locale, "notice.sharing.unavailable"));
@@ -834,13 +878,13 @@ export default class VaultNestPlugin extends Plugin {
         t(this.locale, "modal.sharing.reauth.body"),
       );
       if (!go) return;
-      await this.beginScopeUpgrade({ continueEnable: true });
+      await this.beginScopeUpgrade({ continueEnable: true, enableKind: kind });
       return;
     }
-    await this.finishEnableSharing();
+    await this.finishEnableSharing(kind);
   }
 
-  private async finishEnableSharing(): Promise<void> {
+  private async finishEnableSharing(kind: EnableKind = "sharing-enable"): Promise<void> {
     const svc = this.service;
     if (!svc) return;
     let res: Awaited<ReturnType<SyncService["inspectShares"]>>;
@@ -922,6 +966,9 @@ export default class VaultNestPlugin extends Plugin {
     // "kept": the service already said that sharing stays paused.
     if (written !== "kept") new Notice(t(this.locale, "notice.sharing.enabled"));
     svc.requestSharePhase("sharing-enabled");
+    // The first reconciliation runs after this returns. Stay busy until
+    // that run settles, however it ends (quietly, a notice, or a modal).
+    holdAfterRun(this.busy, svc, kind);
     this.settingsGate.request();
   }
 
@@ -1009,6 +1056,7 @@ export default class VaultNestPlugin extends Plugin {
     }
     if (written === "pending") new Notice(t(this.locale, "notice.sharing.markerPending"), 8000);
     svc.requestSharePhase("trigger-key-changed");
+    holdAfterRun(this.busy, svc, "trigger-key");
   }
 
   /**
@@ -1527,6 +1575,34 @@ class VaultNestSettingTab extends PluginSettingTab {
     const shown = (id: RowId): (() => boolean) => () => visibleRows(this.rowContext()).includes(id);
     // Later refresh requests compare against the state built here.
     plugin.settingsGate.noteDrawn();
+    // What is running when this page is drawn. Every covered control is
+    // disabled meanwhile, so the user cannot start two operations at once;
+    // the handlers refuse a second start as well (the page redraws a moment
+    // late). The authorization callback is the exception: it carries a
+    // single-use code, so it always runs (BusyTracker.begin).
+    // The debug-log, pause and auto-sync toggles stay usable: they only
+    // store a setting and conflict with nothing that runs.
+    const busyKinds = plugin.busy.kinds();
+    const busy = busyKinds.length > 0;
+    // Stop-type controls (disconnect, revoke all, turn sharing off) stay
+    // usable while only a background hold runs: they are the way out when
+    // a follow-up run went wrong. Only a foreground operation blocks them.
+    const stopBusy = plugin.busy.isForegroundBusy();
+    const firstBusy = busyKinds[0];
+
+    const busyRow: SettingDefinition = {
+      name: firstBusy ? t(locale, busyLabelKey(firstBusy)) : "",
+      searchable: false,
+      visible: () => busy,
+      render: (setting) => {
+        // A native indeterminate <progress> (no value attribute): it
+        // follows the theme and stays until the operation ends.
+        setting.settingEl.setAttr("role", "status");
+        setting.controlEl.createEl("progress", {
+          attr: { "aria-label": setting.nameEl.textContent ?? "" },
+        });
+      },
+    };
 
     const guarded = makeGuardedAction({
       getService: () => plugin.syncService,
@@ -1535,6 +1611,7 @@ class VaultNestSettingTab extends PluginSettingTab {
         else new Notice(t(locale, key), timeoutMs);
       },
       force: () => plugin.settingsGate.force(),
+      tryBegin: (kind) => plugin.busy.tryBegin(kind),
     });
 
     const connection: SettingDefinition = {
@@ -1543,18 +1620,27 @@ class VaultNestSettingTab extends PluginSettingTab {
         const renderButton = (connected: boolean): void => {
           if (connected) {
             setting.addButton((b) =>
-              b.setButtonText(t(locale, "settings.disconnect")).onClick(async () => {
-                b.setDisabled(true);
-                await plugin.disconnectWithShareOffer();
-                b.setDisabled(false);
-                plugin.settingsGate.force();
-              }),
+              b
+                .setButtonText(t(locale, "settings.disconnect"))
+                .setDisabled(stopBusy)
+                .onClick(async () => {
+                  b.setDisabled(true);
+                  try {
+                    await plugin.runBusy("disconnect", () => plugin.disconnectWithShareOffer());
+                  } finally {
+                    b.setDisabled(false);
+                    plugin.settingsGate.force();
+                  }
+                }),
             );
           } else {
             setting.addButton((b) =>
-              b.setButtonText(t(locale, "settings.connect")).onClick(async () => {
-                await plugin.beginConnection();
-              }),
+              b
+                .setButtonText(t(locale, "settings.connect"))
+                .setDisabled(busy)
+                .onClick(async () => {
+                  await plugin.runBusy("connect", () => plugin.beginConnection());
+                }),
             );
           }
         };
@@ -1572,7 +1658,7 @@ class VaultNestSettingTab extends PluginSettingTab {
       desc: t(locale, "settings.resetLink.desc"),
       render: (setting) => {
         setting.addButton((b) =>
-          b.setButtonText(t(locale, "settings.resetLink.button")).onClick(async () => {
+          b.setButtonText(t(locale, "settings.resetLink.button")).setDisabled(busy).onClick(async () => {
             if (!plugin.syncService) {
               new Notice(t(locale, "notice.notConnected"));
               return;
@@ -1581,12 +1667,16 @@ class VaultNestSettingTab extends PluginSettingTab {
               new Notice(t(locale, "notice.busy"));
               return;
             }
-            try {
-              const ok = await plugin.syncService.resetLink();
-              new Notice(t(locale, ok ? "notice.linkReset" : "notice.resolutionRefused"), 8000);
-            } catch {
-              new Notice(t(locale, "notice.resolutionFailed"), 8000);
-            }
+            await plugin.runBusy("reset-link", async () => {
+              try {
+                const ok = await plugin.syncService?.resetLink();
+                // An acted resolution starts a run; keep the page busy for it.
+                if (ok) holdAfterRun(plugin.busy, plugin.syncService, "reset-link");
+                new Notice(t(locale, ok ? "notice.linkReset" : "notice.resolutionRefused"), 8000);
+              } catch {
+                new Notice(t(locale, "notice.resolutionFailed"), 8000);
+              }
+            });
           }),
         );
       },
@@ -1597,7 +1687,7 @@ class VaultNestSettingTab extends PluginSettingTab {
       desc: t(locale, "settings.trustLocal.desc"),
       render: (setting) => {
         setting.addButton((b) =>
-          b.setButtonText(t(locale, "settings.trustLocal.button")).onClick(() => {
+          b.setButtonText(t(locale, "settings.trustLocal.button")).setDisabled(busy).onClick(() => {
             if (!plugin.syncService) {
               new Notice(t(locale, "notice.notConnected"));
               return;
@@ -1612,16 +1702,18 @@ class VaultNestSettingTab extends PluginSettingTab {
               t(locale, "settings.trustLocal.confirm"),
               (ok) => {
                 if (!ok) return;
-                void (async () => {
+                void plugin.runBusy("trust-local", async () => {
                   try {
                     const done = await plugin.syncService?.trustLocalState();
                     if (done === false) {
                       new Notice(t(locale, "notice.resolutionRefused"), 8000);
+                    } else if (done) {
+                      holdAfterRun(plugin.busy, plugin.syncService, "trust-local");
                     }
                   } catch {
                     new Notice(t(locale, "notice.resolutionFailed"), 8000);
                   }
-                })();
+                });
               },
             ).open();
           }),
@@ -1634,7 +1726,7 @@ class VaultNestSettingTab extends PluginSettingTab {
       desc: t(locale, "settings.repairMarker.desc"),
       render: (setting) => {
         setting.addButton((b) =>
-          b.setButtonText(t(locale, "settings.repairMarker.button")).onClick(async () => {
+          b.setButtonText(t(locale, "settings.repairMarker.button")).setDisabled(busy).onClick(async () => {
             if (!plugin.syncService) {
               new Notice(t(locale, "notice.notConnected"));
               return;
@@ -1643,15 +1735,18 @@ class VaultNestSettingTab extends PluginSettingTab {
               new Notice(t(locale, "notice.busy"));
               return;
             }
-            try {
-              const ok = await plugin.syncService.repairMarker();
-              new Notice(
-                t(locale, ok ? "notice.markerRepaired" : "notice.resolutionRefused"),
-                8000,
-              );
-            } catch {
-              new Notice(t(locale, "notice.resolutionFailed"), 8000);
-            }
+            await plugin.runBusy("repair-marker", async () => {
+              try {
+                const ok = await plugin.syncService?.repairMarker();
+                if (ok) holdAfterRun(plugin.busy, plugin.syncService, "repair-marker");
+                new Notice(
+                  t(locale, ok ? "notice.markerRepaired" : "notice.resolutionRefused"),
+                  8000,
+                );
+              } catch {
+                new Notice(t(locale, "notice.resolutionFailed"), 8000);
+              }
+            });
           }),
         );
       },
@@ -1669,12 +1764,15 @@ class VaultNestSettingTab extends PluginSettingTab {
         render: (setting) => {
           setting.addToggle((toggle) => {
             toggle.setValue(on());
-            if (plugin.syncService?.shareBlockedByEncryption()) toggle.setDisabled(true);
+            // Turning sharing off is a stop-type action; turning it on is not.
+            if ((on() ? stopBusy : busy) || plugin.syncService?.shareBlockedByEncryption()) {
+              toggle.setDisabled(true);
+            }
             toggle.onChange((value) => {
               void guarded(async () => {
                 if (value) await plugin.startEnableSharing();
                 else await plugin.disableSharing();
-              });
+              }, value ? "sharing-enable" : "sharing-disable");
             });
           });
         },
@@ -1684,10 +1782,12 @@ class VaultNestSettingTab extends PluginSettingTab {
         name: t(locale, "settings.sharing.scopeMissing"),
         render: (setting) => {
           setting.addButton((b) =>
-            b.setButtonText(t(locale, "settings.sharing.reauth")).setCta().onClick(() => {
+            b.setButtonText(t(locale, "settings.sharing.reauth")).setCta().setDisabled(busy).onClick(() => {
               // Launch failures are handled inside; this catches the rest
-              // so the button never ends in an unhandled rejection.
-              plugin.beginScopeUpgrade().catch(() => {
+              // so the button never ends in an unhandled rejection. Only
+              // the launch is busy: the real work starts when the browser
+              // returns (see the protocol handler).
+              plugin.runBusy("scope-upgrade", () => plugin.beginScopeUpgrade()).catch(() => {
                 new Notice(t(locale, "notice.authFailed"));
               });
             }),
@@ -1699,13 +1799,14 @@ class VaultNestSettingTab extends PluginSettingTab {
         name: t(locale, "settings.sharing.markerLost"),
         render: (setting) => {
           setting.addButton((b) =>
-            b.setButtonText(t(locale, "settings.sharing.markerRestore")).onClick(() => {
+            b.setButtonText(t(locale, "settings.sharing.markerRestore")).setDisabled(busy).onClick(() => {
               void guarded(async () => {
                 const r = await plugin.syncService?.restoreSharingMarker();
                 if (r === "written") new Notice(t(locale, "notice.sharing.markerRestored"));
                 else if (r === "pending") new Notice(t(locale, "notice.sharing.markerPending"));
                 plugin.syncService?.requestSharePhase("sharing-marker-restored");
-              });
+                holdAfterRun(plugin.busy, plugin.syncService, "restore-marker");
+              }, "restore-marker");
             }),
           );
         },
@@ -1715,8 +1816,8 @@ class VaultNestSettingTab extends PluginSettingTab {
         name: t(locale, "settings.sharing.paused"),
         render: (setting) => {
           setting.addButton((b) =>
-            b.setButtonText(t(locale, "settings.sharing.resume")).onClick(() => {
-              void guarded(() => plugin.startEnableSharing());
+            b.setButtonText(t(locale, "settings.sharing.resume")).setDisabled(busy).onClick(() => {
+              void guarded(() => plugin.startEnableSharing("sharing-resume"), "sharing-resume");
             }),
           );
         },
@@ -1733,17 +1834,18 @@ class VaultNestSettingTab extends PluginSettingTab {
           if (shown("sharing.triggerKey")()) this.triggerDraft ??= plugin.currentTriggerKey();
           setting
             .addText((text) => {
+              text.setDisabled(busy);
               text.setValue(this.triggerDraft ?? "").onChange((v) => {
                 this.triggerDraft = v.trim();
               });
               text.inputEl.addEventListener("blur", () => plugin.settingsGate.flushDeferred());
             })
             .addButton((b) =>
-              b.setButtonText(t(locale, "settings.sharing.triggerKey.apply")).onClick(() => {
+              b.setButtonText(t(locale, "settings.sharing.triggerKey.apply")).setDisabled(busy).onClick(() => {
                 void guarded(async () => {
                   await plugin.changeTriggerKey(this.triggerDraft ?? "");
                   if (this.triggerDraft === plugin.currentTriggerKey()) this.triggerDraft = null;
-                });
+                }, "trigger-key");
               }),
             );
         },
@@ -1770,10 +1872,12 @@ class VaultNestSettingTab extends PluginSettingTab {
                 .setButtonText(
                   `${t(locale, "settings.sharing.pending.approve")} (${kind === "create" ? "+" : "−"}${items.length})`,
                 )
+                .setDisabled(busy)
                 .onClick(() => {
                   void guarded(async () => {
                     await plugin.syncService?.approveShareBatch(kind);
-                  });
+                    holdAfterRun(plugin.busy, plugin.syncService, "approve-batch");
+                  }, "approve-batch");
                 }),
             );
           }
@@ -1787,9 +1891,21 @@ class VaultNestSettingTab extends PluginSettingTab {
         render: (setting) => {
           const listEl = setting.descEl.createDiv();
           setting.addButton((b) =>
-            b.setButtonText(t(locale, "settings.sharing.list.load")).onClick(async () => {
+            b.setButtonText(t(locale, "settings.sharing.list.load")).setDisabled(busy).onClick(async () => {
               const svc = plugin.syncService;
-              if (!svc) return;
+              if (!svc) {
+                new Notice(t(locale, "notice.notConnected"));
+                return;
+              }
+              if (svc.isResolving()) {
+                new Notice(t(locale, "notice.busy"));
+                return;
+              }
+              const done = plugin.busy.tryBegin("list-shares");
+              if (!done) {
+                new Notice(t(locale, "notice.busy"));
+                return;
+              }
               b.setDisabled(true);
               try {
                 const res = await svc.inspectShares();
@@ -1819,6 +1935,7 @@ class VaultNestSettingTab extends PluginSettingTab {
               } catch {
                 new Notice(t(locale, "notice.resolutionFailed"), 8000);
               } finally {
+                done();
                 b.setDisabled(false);
               }
             }),
@@ -1831,7 +1948,7 @@ class VaultNestSettingTab extends PluginSettingTab {
         desc: t(locale, "settings.sharing.revokeAll.desc"),
         render: (setting) => {
           setting.addButton((b) =>
-            b.setButtonText(t(locale, "settings.sharing.revokeAll.button")).onClick(async () => {
+            b.setButtonText(t(locale, "settings.sharing.revokeAll.button")).setDisabled(stopBusy).onClick(async () => {
               const ok = await plugin.ask(
                 t(locale, "settings.sharing.revokeAll"),
                 t(locale, "settings.sharing.revokeAll.confirm"),
@@ -1839,7 +1956,7 @@ class VaultNestSettingTab extends PluginSettingTab {
               if (!ok) return;
               await guarded(async () => {
                 await plugin.revokeAllShares();
-              });
+              }, "revoke-all");
             }),
           );
         },
@@ -1848,6 +1965,7 @@ class VaultNestSettingTab extends PluginSettingTab {
     ];
 
     return [
+      busyRow,
       connection,
       {
         name: t(locale, "settings.autoSync"),

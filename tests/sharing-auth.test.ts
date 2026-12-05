@@ -65,6 +65,17 @@ describe("connect requests the full scope set (SHARE-SPEC 9.2)", () => {
     expect((await startAuthorization("sharing-scope", "key")).pending.continueEnable).toBe(false);
   });
 
+  it("the pending flow remembers which enable flow it belongs to (resume vs enable)", async () => {
+    expect((await startAuthorization("sharing-scope", "key", { continueEnable: true })).pending.enableKind).toBe(
+      "sharing-enable",
+    );
+    const resume = await startAuthorization("sharing-scope", "key", {
+      continueEnable: true,
+      enableKind: "sharing-resume",
+    });
+    expect(resume.pending.enableKind).toBe("sharing-resume");
+  });
+
   it("state and verifier are independent random values", async () => {
     const { pending } = await startAuthorization("connect", "key");
     expect(pending.state).not.toBe(pending.verifier);

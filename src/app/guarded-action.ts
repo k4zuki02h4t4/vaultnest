@@ -6,6 +6,8 @@
  * flipped must be shown from the real setting when nothing was applied.
  * The dependencies are injected so that every path can be tested.
  */
+import type { BusyKind } from "./busy-state";
+
 export interface GuardedActionDeps {
   /** The current service, or null when not connected. */
   getService(): { isResolving(): boolean } | null;
@@ -13,12 +15,17 @@ export interface GuardedActionDeps {
   notify(key: "notice.notConnected" | "notice.busy" | "notice.resolutionFailed", timeoutMs?: number): void;
   /** Rebuilds the settings page now. */
   force(): void;
+  /**
+   * Registers a running operation; null while another one runs
+   * (BusyTracker.tryBegin). Omitted: no busy tracking.
+   */
+  tryBegin?(kind: BusyKind): (() => void) | null;
 }
 
 export function makeGuardedAction(
   deps: GuardedActionDeps,
-): (fn: () => Promise<void>) => Promise<void> {
-  return async (fn) => {
+): (fn: () => Promise<void>, kind?: BusyKind) => Promise<void> {
+  return async (fn, kind) => {
     try {
       const service = deps.getService();
       if (!service) {
@@ -29,10 +36,19 @@ export function makeGuardedAction(
         deps.notify("notice.busy");
         return;
       }
+      // Busy from here to the end of fn, success or failure. Work that fn
+      // leaves running in the background registers itself (BusyTracker.hold).
+      const done = kind && deps.tryBegin ? deps.tryBegin(kind) : undefined;
+      if (done === null) {
+        deps.notify("notice.busy");
+        return;
+      }
       try {
         await fn();
       } catch {
         deps.notify("notice.resolutionFailed", 8000);
+      } finally {
+        done?.();
       }
     } finally {
       deps.force();

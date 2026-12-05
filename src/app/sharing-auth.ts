@@ -28,7 +28,12 @@ export interface PendingAuth {
    * the flow discards the intent with it.
    */
   continueEnable: boolean;
+  /** Which enable flow the intent belongs to (the busy label), enable or resume. */
+  enableKind: EnableKind;
 }
+
+/** The two flows that finish through finishEnableSharing. */
+export type EnableKind = "sharing-enable" | "sharing-resume";
 
 /**
  * Start a PKCE flow. Both purposes request the identical full scope set
@@ -38,13 +43,19 @@ export interface PendingAuth {
 export async function startAuthorization(
   purpose: AuthPurpose,
   appKey: string,
-  opts: { continueEnable?: boolean } = {},
+  opts: { continueEnable?: boolean; enableKind?: EnableKind } = {},
 ): Promise<{ pending: PendingAuth; url: string }> {
   const verifier = generateCodeVerifier();
   const state = generateOAuthState();
   const url = buildAuthorizeUrl(appKey, await codeChallengeFor(verifier), state);
   return {
-    pending: { verifier, state, purpose, continueEnable: opts.continueEnable === true },
+    pending: {
+      verifier,
+      state,
+      purpose,
+      continueEnable: opts.continueEnable === true,
+      enableKind: opts.enableKind ?? "sharing-enable",
+    },
     url,
   };
 }
