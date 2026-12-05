@@ -100,3 +100,86 @@ export const ROW_PLAN: ReadonlyArray<readonly [RowId, (c: RowContext) => boolean
 export function visibleRows(c: RowContext): RowId[] {
   return ROW_PLAN.filter(([, show]) => show(c)).map(([id]) => id);
 }
+
+/** Whether one row is drawn for this state; visibleRows stays the single source. */
+export function isRowShown(c: RowContext, id: RowId): boolean {
+  return visibleRows(c).includes(id);
+}
+
+/** Rows that are definitions of their own; the two headings are group headings. */
+export type DefinitionRowId = Exclude<RowId, "sharing.heading" | "support.heading">;
+
+/** Definition rows of the sharing group. */
+export type SharingRowId = Extract<DefinitionRowId, `sharing.${string}`>;
+
+/** A definition with its visibility predicate attached. */
+export type PlannedDefinition<D> = D & { visible: () => boolean };
+
+export interface PlannedGroup<D> {
+  type: "group";
+  heading: string;
+  visible: () => boolean;
+  items: PlannedDefinition<D>[];
+}
+
+export type PlannedItem<D> = PlannedDefinition<D> | PlannedGroup<D>;
+
+export interface PageParts<D> {
+  /** Progress row of running operations; driven by them, not by the plan. */
+  busyRow: D;
+  busy: () => boolean;
+  /**
+   * One definition per plan row. The compiler enforces that every
+   * DefinitionRowId has a definition here and that no other key exists.
+   * It does not enforce that planPageDefinitions places each row in the
+   * layout, or in ROW_PLAN's order: tests/settings-definitions.test.ts
+   * checks that.
+   */
+  rows: Record<DefinitionRowId, D>;
+  headings: { sharing: string; support: string };
+  context: () => RowContext;
+}
+
+/**
+ * The page layout. Every definition leaves here with a `visible` predicate
+ * from the plan: Obsidian draws a definition without one unconditionally,
+ * which let rows that need a connection show while disconnected. Any
+ * `visible` on an input definition is replaced, so the plan is the only
+ * source.
+ */
+export function planPageDefinitions<D extends { visible?: unknown }>(parts: PageParts<D>): PlannedItem<D>[] {
+  const { rows, context } = parts;
+  const shown = (id: RowId): (() => boolean) => () => isRowShown(context(), id);
+  const row = (id: DefinitionRowId): PlannedDefinition<D> => ({ ...rows[id], visible: shown(id) });
+  return [
+    { ...parts.busyRow, visible: parts.busy },
+    row("connection"),
+    row("autoSync"),
+    row("paused"),
+    row("resetLink"),
+    row("trustLocal"),
+    row("repairMarker"),
+    {
+      type: "group",
+      heading: parts.headings.sharing,
+      visible: shown("sharing.heading"),
+      items: [
+        row("sharing.encryption"),
+        row("sharing.enable"),
+        row("sharing.scopeMissing"),
+        row("sharing.markerLost"),
+        row("sharing.paused"),
+        row("sharing.triggerKey"),
+        row("sharing.pending"),
+        row("sharing.list"),
+        row("sharing.revokeAll"),
+      ],
+    },
+    {
+      type: "group",
+      heading: parts.headings.support,
+      visible: shown("support.heading"),
+      items: [row("debugLog")],
+    },
+  ];
+}

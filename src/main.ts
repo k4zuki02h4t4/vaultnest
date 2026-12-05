@@ -37,11 +37,13 @@ import { makeGuardedAction } from "./app/guarded-action";
 import { BusyTracker, busyLabelKey, holdAfterRun, type BusyKind } from "./app/busy-state";
 import {
   isBoolControlKey,
+  isRowShown,
+  planPageDefinitions,
   readBoolControl,
-  visibleRows,
   writeBoolControl,
+  type PlannedItem,
   type RowContext,
-  type RowId,
+  type SharingRowId,
 } from "./app/settings-controls";
 import { TokenPresence } from "./app/token-presence";
 import {
@@ -1572,7 +1574,6 @@ class VaultNestSettingTab extends PluginSettingTab {
     const locale = appLocale();
     const s = (): VaultNestSettings => plugin.settings;
     const on = (): boolean => s().sharingEnabled && s().sharingConfirmed;
-    const shown = (id: RowId): (() => boolean) => () => visibleRows(this.rowContext()).includes(id);
     // Later refresh requests compare against the state built here.
     plugin.settingsGate.noteDrawn();
     // What is running when this page is drawn. Every covered control is
@@ -1590,10 +1591,11 @@ class VaultNestSettingTab extends PluginSettingTab {
     const stopBusy = plugin.busy.isForegroundBusy();
     const firstBusy = busyKinds[0];
 
+    // Shown only while something runs, in either connection state (Connect
+    // itself is an operation); planPageDefinitions attaches that predicate.
     const busyRow: SettingDefinition = {
       name: firstBusy ? t(locale, busyLabelKey(firstBusy)) : "",
       searchable: false,
-      visible: () => busy,
       render: (setting) => {
         // A native indeterminate <progress> (no value attribute): it
         // follows the theme and stays until the operation ends.
@@ -1752,13 +1754,13 @@ class VaultNestSettingTab extends PluginSettingTab {
       },
     };
 
-    const sharing: SettingDefinition[] = [
-      {
+    // Visibility of every row comes from the plan (planPageDefinitions).
+    const sharing: Record<SharingRowId, SettingDefinition> = {
+      "sharing.encryption": {
         // Encryption excludes sharing; say why (SHARE-SPEC 10.3).
         name: t(locale, "settings.sharing.encryption"),
-        visible: shown("sharing.encryption"),
       },
-      {
+      "sharing.enable": {
         name: t(locale, "settings.sharing.enable"),
         desc: tf(locale, "settings.sharing.enable.desc", { key: plugin.currentTriggerKey() }),
         render: (setting) => {
@@ -1776,9 +1778,8 @@ class VaultNestSettingTab extends PluginSettingTab {
             });
           });
         },
-        visible: shown("sharing.enable"),
       },
-      {
+      "sharing.scopeMissing": {
         name: t(locale, "settings.sharing.scopeMissing"),
         render: (setting) => {
           setting.addButton((b) =>
@@ -1793,9 +1794,8 @@ class VaultNestSettingTab extends PluginSettingTab {
             }),
           );
         },
-        visible: shown("sharing.scopeMissing"),
       },
-      {
+      "sharing.markerLost": {
         name: t(locale, "settings.sharing.markerLost"),
         render: (setting) => {
           setting.addButton((b) =>
@@ -1810,9 +1810,8 @@ class VaultNestSettingTab extends PluginSettingTab {
             }),
           );
         },
-        visible: shown("sharing.markerLost"),
       },
-      {
+      "sharing.paused": {
         name: t(locale, "settings.sharing.paused"),
         render: (setting) => {
           setting.addButton((b) =>
@@ -1821,9 +1820,8 @@ class VaultNestSettingTab extends PluginSettingTab {
             }),
           );
         },
-        visible: shown("sharing.paused"),
       },
-      {
+      "sharing.triggerKey": {
         name: t(locale, "settings.sharing.triggerKey"),
         desc: t(locale, "settings.sharing.triggerKey.desc"),
         render: (setting) => {
@@ -1831,7 +1829,7 @@ class VaultNestSettingTab extends PluginSettingTab {
           // field has focus; hide() discards the draft. Seed the draft only
           // when the row is actually in use: render hooks may also run for
           // rows that stay hidden, and seeding then would pin a stale key.
-          if (shown("sharing.triggerKey")()) this.triggerDraft ??= plugin.currentTriggerKey();
+          if (isRowShown(this.rowContext(), "sharing.triggerKey")) this.triggerDraft ??= plugin.currentTriggerKey();
           setting
             .addText((text) => {
               text.setDisabled(busy);
@@ -1849,9 +1847,8 @@ class VaultNestSettingTab extends PluginSettingTab {
               }),
             );
         },
-        visible: shown("sharing.triggerKey"),
       },
-      {
+      "sharing.pending": {
         name: t(locale, "settings.sharing.pending.approve"),
         render: (setting) => {
           const batches = plugin.syncService?.pendingShareBatches;
@@ -1883,9 +1880,8 @@ class VaultNestSettingTab extends PluginSettingTab {
           }
           setting.setDesc(lines.join("\n"));
         },
-        visible: shown("sharing.pending"),
       },
-      {
+      "sharing.list": {
         name: t(locale, "settings.sharing.list"),
         desc: t(locale, "settings.sharing.list.desc"),
         render: (setting) => {
@@ -1941,9 +1937,8 @@ class VaultNestSettingTab extends PluginSettingTab {
             }),
           );
         },
-        visible: shown("sharing.list"),
       },
-      {
+      "sharing.revokeAll": {
         name: t(locale, "settings.sharing.revokeAll"),
         desc: t(locale, "settings.sharing.revokeAll.desc"),
         render: (setting) => {
@@ -1960,43 +1955,42 @@ class VaultNestSettingTab extends PluginSettingTab {
             }),
           );
         },
-        visible: shown("sharing.revokeAll"),
       },
-    ];
+    };
 
-    return [
+    // Typed as the helper's output so a definition added here directly,
+    // without the plan's `visible`, fails typechecking.
+    const page: PlannedItem<SettingDefinition>[] = planPageDefinitions<SettingDefinition>({
       busyRow,
-      connection,
-      {
-        name: t(locale, "settings.autoSync"),
-        control: { type: "toggle", key: "autoSync" },
+      busy: () => busy,
+      context: () => this.rowContext(),
+      headings: {
+        sharing: t(locale, "settings.sharing.heading"),
+        support: t(locale, "settings.support.heading"),
       },
-      {
-        name: t(locale, "settings.paused"),
-        desc: t(locale, "settings.paused.desc"),
-        control: { type: "toggle", key: "pausedOnThisDevice" },
+      rows: {
+        connection,
+        autoSync: {
+          name: t(locale, "settings.autoSync"),
+          control: { type: "toggle", key: "autoSync" },
+        },
+        paused: {
+          name: t(locale, "settings.paused"),
+          desc: t(locale, "settings.paused.desc"),
+          control: { type: "toggle", key: "pausedOnThisDevice" },
+        },
+        resetLink,
+        trustLocal,
+        repairMarker,
+        ...sharing,
+        debugLog: {
+          name: t(locale, "settings.debugLog"),
+          desc: t(locale, "settings.debugLog.desc"),
+          control: { type: "toggle", key: "debugLog" },
+        },
       },
-      resetLink,
-      trustLocal,
-      repairMarker,
-      {
-        type: "group",
-        heading: t(locale, "settings.sharing.heading"),
-        visible: shown("sharing.heading"),
-        items: sharing,
-      },
-      {
-        type: "group",
-        heading: t(locale, "settings.support.heading"),
-        items: [
-          {
-            name: t(locale, "settings.debugLog"),
-            desc: t(locale, "settings.debugLog.desc"),
-            control: { type: "toggle", key: "debugLog" },
-          },
-        ],
-      },
-    ];
+    });
+    return page;
   }
 
   /** Unapplied text of the property-name field; survives redraws. */
