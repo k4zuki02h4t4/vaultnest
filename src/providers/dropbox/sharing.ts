@@ -32,9 +32,10 @@ const MAX_PAGES = 1000;
 
 /**
  * Dropbox share links (SHARE-SPEC chapter 9). Every call needs the
- * sharing.read / sharing.write scopes, which are requested lazily
- * when the user enables the feature (9.2); a token without them
- * fails with missing-scope.
+ * sharing.read / sharing.write scopes, which are requested at connect
+ * together with the sync scopes (9.2); only a connection made before
+ * that change re-authorizes once. A token without them fails with
+ * missing-scope.
  */
 export class DropboxShareLinks implements ShareLinks {
   constructor(private readonly t: DropboxShareTransport) {}

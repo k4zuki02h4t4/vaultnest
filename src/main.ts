@@ -47,6 +47,14 @@ import {
   type SyncStatus,
 } from "./app/sync-service";
 import { vaultFolderName } from "./app/vault-folder";
+import {
+  performScopeUpgrade,
+  sharingEnableStep,
+  startAuthorization,
+  type AccountRefusal,
+  type AuthPurpose,
+  type PendingAuth,
+} from "./app/sharing-auth";
 import { FileVersionStore } from "./app/version-store";
 import { detectLocale, t, tf, type Locale } from "./i18n";
 import { Logger } from "./log/log";
@@ -54,9 +62,6 @@ import {
   DROPBOX_APP_KEY,
   DropboxAuth,
   SHARING_SCOPES,
-  buildAuthorizeUrl,
-  codeChallengeFor,
-  generateCodeVerifier,
   hasScopes,
 } from "./providers/dropbox/auth";
 import { DropboxProvider } from "./providers/dropbox/dropbox";
@@ -128,16 +133,10 @@ export default class VaultNestPlugin extends Plugin {
   private deferralNoticeKeys = new Set<string>();
   private debounceTimer: number | null = null;
   private firstEditAt: number | null = null;
-  private pendingAuth: {
-    verifier: string;
-    state: string;
-    /** A first connection, or adding the sharing scopes (SHARE-SPEC 9.2). */
-    purpose: "connect" | "sharing-scope";
-  } | null = null;
+  /** A first connection, or the one-time migration reconnect (SHARE-SPEC 9.2). */
+  private pendingAuth: PendingAuth | null = null;
   /** Rename events for carrying renames as moves (MOVE-SPEC 3.3). Dropbox folds case. */
   private renameJournal = new RenameJournal(() => true);
-  /** Continue the enable flow once the sharing scopes are granted. */
-  private enableAfterScope = false;
 
   override async onload(): Promise<void> {
     // data.json is vault content and therefore untrusted input: every
@@ -181,14 +180,13 @@ export default class VaultNestPlugin extends Plugin {
       // a second delivery (or a paste racing it) cannot reuse the code.
       this.pendingAuth = null;
       if (params["error"]) {
-        this.enableAfterScope = false;
         new Notice(t(this.locale, "notice.authDenied"));
         return;
       }
       const code = params["code"];
       if (code) {
         if (pending.purpose === "sharing-scope") {
-          await this.completeScopeUpgrade(code, pending.verifier);
+          await this.completeScopeUpgrade(code, pending.verifier, pending.continueEnable);
         } else {
           await this.completeConnection(code, pending.verifier);
         }
@@ -345,16 +343,29 @@ export default class VaultNestPlugin extends Plugin {
   }
 
   async beginConnection(): Promise<void> {
-    const verifier = generateCodeVerifier();
-    const state = generateCodeVerifier();
-    this.pendingAuth = { verifier, state, purpose: "connect" };
-    const url = buildAuthorizeUrl(
-      DROPBOX_APP_KEY,
-      await codeChallengeFor(verifier),
-      state,
-    );
-    window.open(url, "_blank");
-    new Notice(t(this.locale, "notice.authOpened"));
+    await this.launchAuthorization("connect");
+  }
+
+  /** The one launch seam: replaces any pending flow (and its intent), opens the browser. */
+  private async launchAuthorization(
+    purpose: AuthPurpose,
+    opts: { continueEnable?: boolean } = {},
+  ): Promise<void> {
+    // Launch failures (e.g. crypto.subtle unavailable) go to the normal
+    // failure surface; callers may fire-and-forget this without leaving
+    // an unhandled rejection behind a dead-looking button.
+    try {
+      const { pending, url } = await startAuthorization(purpose, DROPBOX_APP_KEY, opts);
+      this.pendingAuth = pending;
+      window.open(url, "_blank");
+      new Notice(t(this.locale, "notice.authOpened"));
+    } catch {
+      // No browser opened: a surviving pending flow (and its intent)
+      // would complete a later, unrelated callback.
+      this.pendingAuth = null;
+      new Notice(t(this.locale, "notice.authFailed"));
+      this.logger.warn("could not start the Dropbox authorization");
+    }
   }
 
   async completeConnection(code: string, verifier: string): Promise<void> {
@@ -369,10 +380,33 @@ export default class VaultNestPlugin extends Plugin {
       await old.whenIdle();
     }
     const store = new SecretStorageTokenStore(this.app);
-    const previous = await store.load();
     const auth = this.makeAuth();
+    let previous: Awaited<ReturnType<SecretStorageTokenStore["load"]>>;
+    let tokens: Awaited<ReturnType<typeof auth.exchangeCode>>;
     try {
-      const tokens = await auth.exchangeCode(code.trim(), verifier);
+      previous = await store.load();
+      tokens = await auth.exchangeCode(code.trim(), verifier);
+    } catch {
+      // The exchange or the token replacement failed. Restart whatever
+      // connection is stored now (the previous one if the exchange failed
+      // before saving).
+      new Notice(t(this.locale, "notice.authFailed"));
+      this.logger.warn("Dropbox authorization failed");
+      await this.safeRebuild();
+      this.settingsGate.request();
+      return;
+    }
+    // The new token is stored from here on: nothing below may report the
+    // authorization as failed or skip the remaining steps. Each step is
+    // guarded on its own; a failure is surfaced once.
+    let followUpNoticeShown = false;
+    const reportFollowUpFailure = (message: string): void => {
+      this.logger.warn(message);
+      if (followUpNoticeShown) return;
+      followUpNoticeShown = true;
+      new Notice(t(this.locale, "notice.authFollowUpFailed"), 10_000);
+    };
+    try {
       if (
         previous?.accountId &&
         tokens.accountId &&
@@ -390,38 +424,57 @@ export default class VaultNestPlugin extends Plugin {
         const storedBase = await baseStore.load();
         if (storedBase) await baseStore.save(baseForAccountSwitch(storedBase));
       }
+    } catch {
+      reportFollowUpFailure("Dropbox connected, but clearing the previous account's base failed");
+    }
+    try {
       if (previous && previous.refreshToken !== tokens.refreshToken) {
         // The replaced token stays valid at Dropbox until revoked;
         // close it now that the new one is stored (audit A-5). The
         // stored access token is usually expired by reconnect time,
         // so this mints a fresh one from the old refresh token first
-        // (review round 2, N3).
-        void auth.revokeTokenSet(previous).then((ok) => {
-          if (!ok) {
-            this.logger.warn(
-              "could not revoke the replaced Dropbox token; it stays valid until removed in Dropbox settings",
-            );
-          }
-        });
+        // (review round 2, N3). Best effort, not awaited.
+        void auth.revokeTokenSet(previous).then(
+          (ok) => {
+            if (!ok) {
+              this.logger.warn(
+                "could not revoke the replaced Dropbox token; it stays valid until removed in Dropbox settings",
+              );
+            }
+          },
+          () => {
+            this.logger.warn("could not revoke the replaced Dropbox token");
+          },
+        );
       }
-      this.authBroken = false;
+    } catch {
+      this.logger.warn("could not start revoking the replaced Dropbox token");
+    }
+    this.authBroken = false;
+    new Notice(t(this.locale, "notice.connected"));
+    try {
       // A new token carries its own scopes: the sharing stop lifts
       // only when this one has them (SHARE-SPEC 9.2).
       if (this.settings.sharingScopeBlocked && hasScopes(tokens, SHARING_SCOPES)) {
         this.settings.sharingScopeBlocked = false;
         await this.saveSettings();
       }
-      new Notice(t(this.locale, "notice.connected"));
       await this.rebuildService();
       this.kickSync("connected");
-      // Flip the settings button from Connect to Disconnect right away.
-      this.settingsGate.request();
     } catch {
-      new Notice(t(this.locale, "notice.authFailed"));
-      this.logger.warn("Dropbox authorization failed");
-      // The stored token is unchanged (the exchange failed before
-      // saving): restart the previous connection's service.
+      reportFollowUpFailure("Dropbox connected, but the follow-up failed");
+      if (!this.service) await this.safeRebuild();
+    }
+    // Flip the settings button from Connect to Disconnect right away.
+    this.settingsGate.request();
+  }
+
+  /** Rebuild the service without ever throwing: a failure is only logged. */
+  private async safeRebuild(): Promise<void> {
+    try {
       await this.rebuildService();
+    } catch {
+      this.logger.warn("could not rebuild the sync service; the next load retries");
     }
   }
 
@@ -573,87 +626,109 @@ export default class VaultNestPlugin extends Plugin {
     }
   }
 
-  /** Start the PKCE flow again, asking for the sharing scopes too (9.2). */
-  async beginScopeUpgrade(): Promise<void> {
-    const verifier = generateCodeVerifier();
-    const state = generateCodeVerifier();
-    this.pendingAuth = { verifier, state, purpose: "sharing-scope" };
-    const url = buildAuthorizeUrl(
-      DROPBOX_APP_KEY,
-      await codeChallengeFor(verifier),
-      state,
-      SHARING_SCOPES,
-    );
-    window.open(url, "_blank");
-    new Notice(t(this.locale, "notice.authOpened"));
+  /**
+   * Migration fallback (9.2): a connection made before sharing scopes
+   * joined the connect step re-runs the same full-scope PKCE flow once.
+   */
+  async beginScopeUpgrade(opts: { continueEnable?: boolean } = {}): Promise<void> {
+    // The same step decision as startEnableSharing, so every entry point
+    // (including the settings Reconnect button) avoids a doomed round
+    // trip. startEnableSharing only gets here with "reconnect-once", so
+    // nothing below doubles its notices.
+    const tokens = await new SecretStorageTokenStore(this.app).load();
+    const step = sharingEnableStep(tokens);
+    if (step === "not-connected") {
+      new Notice(t(this.locale, "notice.sharing.connectFirst"), 10_000);
+      return;
+    }
+    if (step === "disconnect-reconnect") {
+      new Notice(t(this.locale, "notice.sharing.accountUnknown"), 15_000);
+      return;
+    }
+    if (step === "local") {
+      // The scopes are already there: the blocked state is stale.
+      this.settings.sharingScopeBlocked = false;
+      await this.saveSettings();
+      await this.safeRebuild();
+      this.settingsGate.request();
+      // The enablement was decided before the token changed under it:
+      // carry on instead of dropping it silently.
+      if (opts.continueEnable) await this.finishEnableSharing();
+      return;
+    }
+    await this.launchAuthorization("sharing-scope", opts);
   }
 
   /**
    * Finish the scope upgrade: the new token replaces the old one only
-   * when it belongs to the same Dropbox account; otherwise the enable
-   * flow is cancelled and the connection is left as it was (9.2).
+   * when it belongs to the same Dropbox account and has the sharing
+   * scopes; otherwise the new token is revoked and the connection is
+   * left as it was (9.2). `continueEnable` comes from the pending flow.
    */
-  async completeScopeUpgrade(code: string, verifier: string): Promise<void> {
+  async completeScopeUpgrade(
+    code: string,
+    verifier: string,
+    continueEnable = false,
+  ): Promise<void> {
     const old = this.service;
     this.service = null;
     if (old) {
       old.dispose();
       await old.whenIdle();
     }
-    const store = new SecretStorageTokenStore(this.app);
-    const previous = await store.load();
     const auth = this.makeAuth();
-    const continueEnable = this.enableAfterScope;
-    this.enableAfterScope = false;
     try {
-      let tokens = await auth.exchangeCode(code.trim(), verifier, { save: false });
-      // Same account only (9.2). An account ID missing on either side
-      // is confirmed through the account info; if it still cannot be
-      // confirmed, the token is not replaced.
-      const check: { allowed: boolean; accountId?: string } = previous
-        ? await auth.checkUpgradeAccount(tokens)
-        : { allowed: false };
-      if (!previous || !check.allowed) {
-        void auth.revokeWithAccessToken(tokens.accessToken);
-        new Notice(t(this.locale, "notice.sharing.accountChanged"), 10_000);
-        this.logger.warn("sharing scope upgrade refused: a different or unconfirmed Dropbox account signed in");
-        await this.rebuildService();
+      const previous = await new SecretStorageTokenStore(this.app).load();
+      const result = await performScopeUpgrade(auth, previous, code.trim(), verifier);
+      if (result.kind === "refused-account") {
+        new Notice(t(this.locale, this.accountRefusalKey(result.reason)), 10_000);
+        this.logger.warn(`sharing scope upgrade refused: ${result.reason}`);
+        await this.safeRebuild();
         this.settingsGate.request();
         return;
       }
-      // Store the confirmed account ID with the token, so later checks
-      // need no lookup.
-      if (check.accountId) tokens = { ...tokens, accountId: check.accountId };
-      await auth.storeTokens(tokens);
-      if (previous.refreshToken !== tokens.refreshToken) {
-        void auth.revokeTokenSet(previous).then((ok) => {
-          if (!ok) this.logger.warn("could not revoke the replaced Dropbox token");
-        });
-      }
-      const granted = hasScopes(tokens, SHARING_SCOPES);
-      if (granted) {
-        this.settings.sharingScopeBlocked = false;
-        await this.saveSettings();
-      }
-      await this.rebuildService();
-      if (!granted) {
-        // The user signed in but did not allow the sharing scopes (or
-        // Dropbox did not grant them): the enable flow cannot go on and
-        // a blocked phase stays blocked. Say so instead of ending
-        // silently (review Low 10).
+      if (result.kind === "refused-scopes") {
+        // The new token lacks the sharing scopes (or drops one the old
+        // token had): the stored connection is kept, no loop.
         new Notice(t(this.locale, "notice.sharing.scopeNotGranted"), 10_000);
-        this.logger.warn("sharing scope upgrade finished without the sharing scopes");
-      } else if (continueEnable) {
+        this.logger.warn("sharing scope upgrade refused: the new token lacks required scopes");
+        await this.safeRebuild();
+        this.settingsGate.request();
+        return;
+      }
+      void result.oldRevoked?.then((ok) => {
+        if (!ok) this.logger.warn("could not revoke the replaced Dropbox token");
+      });
+    } catch {
+      new Notice(t(this.locale, "notice.authFailed"));
+      this.logger.warn("Dropbox sharing scope authorization failed");
+      await this.safeRebuild();
+      this.settingsGate.request();
+      return;
+    }
+    // The token is already replaced: a failure below must not claim the
+    // authorization failed. Log it and say what actually went wrong.
+    try {
+      this.settings.sharingScopeBlocked = false;
+      await this.saveSettings();
+      await this.rebuildService();
+      if (continueEnable) {
         await this.finishEnableSharing();
       } else {
         this.kickSharePhase("sharing-scope-granted");
       }
     } catch {
-      new Notice(t(this.locale, "notice.authFailed"));
-      this.logger.warn("Dropbox sharing scope authorization failed");
-      await this.rebuildService();
+      new Notice(t(this.locale, "notice.authFollowUpFailed"), 10_000);
+      this.logger.warn("Dropbox sharing scope authorized, but the follow-up failed");
+      if (!this.service) await this.safeRebuild();
     }
     this.settingsGate.request();
+  }
+
+  private accountRefusalKey(reason: AccountRefusal): "notice.sharing.connectFirst" | "notice.sharing.accountUnknown" | "notice.sharing.accountChanged" {
+    if (reason === "not-connected") return "notice.sharing.connectFirst";
+    if (reason === "previous-account-unknown") return "notice.sharing.accountUnknown";
+    return "notice.sharing.accountChanged";
   }
 
   /**
@@ -675,14 +750,26 @@ export default class VaultNestPlugin extends Plugin {
     );
     if (!ok) return;
     const tokens = await new SecretStorageTokenStore(this.app).load();
-    if (!hasScopes(tokens, SHARING_SCOPES)) {
+    const step = sharingEnableStep(tokens);
+    if (step === "not-connected") {
+      new Notice(t(this.locale, "notice.sharing.connectFirst"), 10_000);
+      return;
+    }
+    if (step === "disconnect-reconnect") {
+      // A legacy token without an account ID can never pass the
+      // same-account check (9.2): no browser round trip, just guidance.
+      new Notice(t(this.locale, "notice.sharing.accountUnknown"), 15_000);
+      return;
+    }
+    if (step === "reconnect-once") {
+      // Migration fallback only (9.2): the stored connection predates
+      // the full-scope connect. A current connection skips this.
       const go = await this.ask(
         t(this.locale, "modal.sharing.enable.title"),
         t(this.locale, "modal.sharing.reauth.body"),
       );
       if (!go) return;
-      this.enableAfterScope = true;
-      await this.beginScopeUpgrade();
+      await this.beginScopeUpgrade({ continueEnable: true });
       return;
     }
     await this.finishEnableSharing();
@@ -1525,7 +1612,11 @@ class VaultNestSettingTab extends PluginSettingTab {
         render: (setting) => {
           setting.addButton((b) =>
             b.setButtonText(t(locale, "settings.sharing.reauth")).setCta().onClick(() => {
-              void plugin.beginScopeUpgrade();
+              // Launch failures are handled inside; this catches the rest
+              // so the button never ends in an unhandled rejection.
+              plugin.beginScopeUpgrade().catch(() => {
+                new Notice(t(locale, "notice.authFailed"));
+              });
             }),
           );
         },

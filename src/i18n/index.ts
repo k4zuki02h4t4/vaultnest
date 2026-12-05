@@ -20,6 +20,8 @@ const en = {
     "Vault Nest: that authorization link is no longer active. Press Connect and try again.",
   "notice.connected": "Vault Nest: Dropbox connected.",
   "notice.authFailed": "Vault Nest: authorization failed. Please try again.",
+  "notice.authFollowUpFailed":
+    "Vault Nest: authorization succeeded, but updating the settings afterwards failed. Reopen the settings to check the state.",
   "notice.disconnected": "Vault Nest: Dropbox disconnected.",
   "notice.revokeFailed":
     "Vault Nest: the authorization could not be revoked at Dropbox. To be safe, remove VaultNest Obsidian in Dropbox Settings > Connected apps.",
@@ -98,8 +100,8 @@ const en = {
   "settings.sharing.paused": "Sharing is paused for this vault.",
   "settings.sharing.resume": "Resume sharing",
   "settings.sharing.scopeMissing":
-    "Vault Nest does not have the Dropbox sharing permission. Grant it by signing in again with the same Dropbox account you connected first.",
-  "settings.sharing.reauth": "Grant permission",
+    "The Dropbox connection is missing the sharing permission. Reconnect, signing in with the same Dropbox account you connected first, and allow every permission Dropbox asks for.",
+  "settings.sharing.reauth": "Reconnect to Dropbox",
   "settings.sharing.markerLost":
     "This vault's sharing settings were removed, probably by a device running an older version of Vault Nest. Sharing is stopped.",
   "settings.sharing.markerRestore": "Restore settings",
@@ -107,7 +109,7 @@ const en = {
   "modal.sharing.enable.body":
     "• Anyone who has a link can read the note. Revoking a link cannot take back what was already read or saved.\n• Every sync publishes the latest content, including comments (%% … %%) and properties.\n• If you delete a link in Dropbox, the note's '{key}' becomes false and sharelink is removed.\n• If you add a link to a note's file in Dropbox and the note has no sharelink, Vault Nest picks it up: '{key}' becomes true and sharelink is written. To stop sharing, set '{key}' to false and keep sharelink (the link is revoked), or delete the link in Dropbox.\n• If you use Obsidian Publish or a similar tool with the same property name, choose a different name: a removed link sets the property to false, which also takes the note off that site, and a link picked up from Dropbox sets it to true, which publishes the note there.",
   "modal.sharing.reauth.body":
-    "Vault Nest needs the Dropbox sharing permission. Your browser will open next. Sign in with the same Dropbox account you connected first.",
+    "This is a one-time reconnect. Your current Dropbox connection was made before sharing permissions were included in the connect step, so Vault Nest needs to connect once more. Your browser will open next. Sign in with the same Dropbox account you connected first, and allow every permission Dropbox asks for. After this, turning on sharing needs no further sign-in.",
   "modal.sharing.preview.title": "First sharing run on this device",
   "modal.sharing.preview.body":
     "The first run creates {create} new links, keeps {adopt} existing links, picks up {adoptPublish} Dropbox links that Vault Nest was not tracking (setting '{key}' to true on those notes), revokes {revoke} links, sets '{key}' to false on {unpublish} notes, and removes sharelink from {remove} notes.",
@@ -133,13 +135,17 @@ const en = {
   "notice.sharing.pending":
     "Vault Nest: {count} sharing changes are waiting for your approval in the settings.",
   "notice.sharing.missingScope":
-    "Vault Nest: sharing stopped because Vault Nest does not have the Dropbox sharing permission. Open the settings to grant it.",
+    "Vault Nest: sharing stopped because the Dropbox connection does not include the sharing permission. Open the settings and reconnect to Dropbox once.",
   "notice.sharing.markerLost":
     "Vault Nest: sharing stopped because the vault's sharing settings were removed, probably by a device running an older version of Vault Nest. Open the settings to restore them. This can happen again until every device runs a current version.",
   "notice.sharing.accountChanged":
     "Vault Nest: you signed in with a different Dropbox account, or the account could not be confirmed. Sharing was not turned on, and the connection was not changed.",
+  "notice.sharing.connectFirst":
+    "Vault Nest: Dropbox is not connected. Connect to Dropbox in the settings first, then turn on sharing.",
+  "notice.sharing.accountUnknown":
+    "Vault Nest: this connection has no stored account ID, so it cannot be upgraded safely. Disconnect Dropbox once in the settings and connect again, signing in with the same account. After that, turning on sharing needs no further sign-in.",
   "notice.sharing.scopeNotGranted":
-    "Vault Nest: Dropbox did not grant the sharing permission, so sharing stays off. Try again from the sharing settings, and allow the sharing permission in Dropbox.",
+    "Vault Nest: Dropbox did not grant the sharing permission, so sharing stays off. Try again from the sharing settings, and allow every permission Dropbox asks for.",
   "notice.sharing.enabled": "Vault Nest: note sharing is on.",
   "notice.sharing.disabled":
     "Vault Nest: sharing is off on this device. Existing links stay public, and this device no longer revokes them. To revoke them, delete them in Dropbox, or turn sharing back on and use \"Revoke all links\" in the settings.",
@@ -181,6 +187,8 @@ const ja: Record<MessageKey, string> = {
     "Vault Nest: この認証リンクはもう有効ではありません。「接続」を押してやり直してください。",
   "notice.connected": "Vault Nest: Dropbox に接続しました。",
   "notice.authFailed": "Vault Nest: 認証に失敗しました。もう一度お試しください。",
+  "notice.authFollowUpFailed":
+    "Vault Nest: 認証は成功しましたが、その後の設定の更新に失敗しました。設定画面を開き直して状態を確認してください。",
   "notice.disconnected": "Vault Nest: Dropbox との接続を解除しました。",
   "notice.revokeFailed":
     "Vault Nest: Dropbox 側の認証を取り消せませんでした。念のため、Dropbox の設定 > 「接続済みのアプリ」から VaultNest Obsidian を削除してください。",
@@ -259,8 +267,8 @@ const ja: Record<MessageKey, string> = {
   "settings.sharing.paused": "この vault の共有は一時停止中です。",
   "settings.sharing.resume": "共有を再開",
   "settings.sharing.scopeMissing":
-    "Vault Nest に Dropbox の共有権限がありません。最初に接続したのと同じ Dropbox アカウントでもう一度サインインして、権限を許可してください。",
-  "settings.sharing.reauth": "権限を許可",
+    "今の Dropbox の接続には共有権限がありません。最初に接続したのと同じ Dropbox アカウントで接続し直し、Dropbox が求める権限をすべて許可してください。",
+  "settings.sharing.reauth": "Dropbox に再接続",
   "settings.sharing.markerLost":
     "この vault の共有設定が削除されました。古いバージョンの Vault Nest が動いている端末によるものと考えられます。共有は停止しています。",
   "settings.sharing.markerRestore": "設定を復元",
@@ -268,7 +276,7 @@ const ja: Record<MessageKey, string> = {
   "modal.sharing.enable.body":
     "• リンクを知っている人は誰でもノートを読めます。リンクを取り消しても、すでに読まれたり保存されたりした内容は取り戻せません。\n• 同期のたびに、コメント（%% … %%）やプロパティを含む最新の内容が公開されます。\n• Dropbox でリンクを削除すると、そのノートの「{key}」は false になり、sharelink は削除されます。\n• sharelink のないノートのファイルに Dropbox でリンクを作ると、Vault Nest がそのリンクを取り込み、「{key}」を true にして sharelink を書き込みます。共有をやめるには、「{key}」を false にして sharelink は残してください（リンクが取り消されます）。または Dropbox でリンクを削除してください。\n• Obsidian Publish などのツールで同じプロパティ名を使っている場合は、別の名前にしてください。リンクが削除されるとプロパティが false になり、そのサイトからもノートが取り下げられます。Dropbox で作ったリンクを取り込むと true になり、そのサイトにもノートが公開されます。",
   "modal.sharing.reauth.body":
-    "Vault Nest には Dropbox の共有権限が必要です。このあとブラウザが開きます。最初に接続したのと同じ Dropbox アカウントでサインインしてください。",
+    "1回だけの再接続です。今の Dropbox の接続は、共有権限を接続の手順に含める前に作られたため、もう一度接続する必要があります。このあとブラウザが開きます。最初に接続したのと同じ Dropbox アカウントでサインインし、Dropbox が求める権限をすべて許可してください。これ以降、共有をオンにするときに、追加のサインインは要りません。",
   "modal.sharing.preview.title": "この端末で初めての共有実行",
   "modal.sharing.preview.body":
     "初回の実行では、{create} 件の新しいリンクを作成し、{adopt} 件の既存のリンクをそのまま引き継ぎ、Vault Nest が把握していない Dropbox の共有リンク {adoptPublish} 件を取り込んでそのノートの「{key}」を true にし、{revoke} 件のリンクを取り消し、{unpublish} 件のノートの「{key}」を false にし、{remove} 件のノートから sharelink を削除します。",
@@ -294,13 +302,17 @@ const ja: Record<MessageKey, string> = {
   "notice.sharing.pending":
     "Vault Nest: {count} 件の共有の変更が、設定画面で承認を待っています。",
   "notice.sharing.missingScope":
-    "Vault Nest: Dropbox の共有権限がないため、共有を停止しました。設定を開いて権限を許可してください。",
+    "Vault Nest: Dropbox の接続に共有権限が含まれていないため、共有を停止しました。設定を開いて、Dropbox に1回だけ再接続してください。",
   "notice.sharing.markerLost":
     "Vault Nest:  vault の共有設定が削除されたため、共有を停止しました。古いバージョンの Vault Nest が動いている端末によるものと考えられます。設定を開いて復元してください。すべての端末が最新バージョンになるまで、同じことが再発する可能性があります。",
   "notice.sharing.accountChanged":
     "Vault Nest: 別の Dropbox アカウントでサインインしたか、アカウントを確認できませんでした。共有はオンにならず、接続も変更されていません。",
+  "notice.sharing.connectFirst":
+    "Vault Nest: Dropbox に接続されていません。先に設定で Dropbox に接続してから、共有をオンにしてください。",
+  "notice.sharing.accountUnknown":
+    "Vault Nest: この接続には保存されたアカウント ID が無く、安全に更新できません。設定で Dropbox の接続を1回解除し、同じアカウントでもう一度接続してください。そのあとは、共有をオンにするときに追加のサインインは要りません。",
   "notice.sharing.scopeNotGranted":
-    "Vault Nest: Dropbox から共有権限が許可されなかったため、共有はオフのままです。共有の設定からやり直し、Dropbox 側で共有権限を許可してください。",
+    "Vault Nest: Dropbox から共有権限が許可されなかったため、共有はオフのままです。共有の設定からやり直し、Dropbox が求める権限をすべて許可してください。",
   "notice.sharing.enabled": "Vault Nest: ノート共有をオンにしました。",
   "notice.sharing.disabled":
     "Vault Nest: この端末の共有をオフにしました。既存のリンクは公開されたままで、この端末からは取り消されなくなります。取り消すには、Dropbox でリンクを削除するか、共有をオンに戻して設定の「すべてのリンクを取り消す」を使ってください。",

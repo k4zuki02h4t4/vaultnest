@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildAuthorizeUrl,
+  DROPBOX_SCOPE_LIST,
   DropboxAuth,
   hasScopes,
   MemoryTokenStore,
@@ -288,73 +289,10 @@ describe("scope upgrade (SHARE-SPEC 9.2)", () => {
     expect(scopeUpgradeAllowed(tokens({ accountId: undefined }), tokens({ accountId: undefined }))).toBe(false);
   });
 
-  describe("checkUpgradeAccount confirms missing IDs through the account info (9.2)", () => {
-    /** Token endpoint refreshes; get_current_account answers per bearer token. */
-    const authWith = (accounts: Record<string, string | null>) => {
-      const calls: string[] = [];
-      const http = async (req: { url: string; headers: Record<string, string> }): Promise<HttpResponse> => {
-        calls.push(req.url);
-        if (req.url.endsWith("/oauth2/token")) {
-          return res(200, { access_token: "old-fresh", expires_in: 3600 });
-        }
-        if (req.url.endsWith("/users/get_current_account")) {
-          const bearer = (req.headers["Authorization"] ?? "").replace(/^Bearer /, "");
-          const id = accounts[bearer];
-          return id ? res(200, { account_id: id }) : res(401, { error_summary: "invalid_access_token/" });
-        }
-        return res(404, "");
-      };
-      return { http, calls };
-    };
-
-    it("both IDs known and equal: allowed without a lookup", async () => {
-      const store = new MemoryTokenStore();
-      await store.save(tokens());
-      const { http, calls } = authWith({});
-      const auth = new DropboxAuth("key", http, store);
-      expect(await auth.checkUpgradeAccount(tokens({ accessToken: "new" }))).toEqual({
-        allowed: true,
-        accountId: "dbid:1",
-      });
-      expect(calls).toEqual([]);
-    });
-
-    it("the new token lacks an ID: looked up; same account allowed, another refused", async () => {
-      const store = new MemoryTokenStore();
-      await store.save(tokens());
-      const same = new DropboxAuth("key", authWith({ new: "dbid:1" }).http, store);
-      expect(await same.checkUpgradeAccount(tokens({ accessToken: "new", accountId: undefined }))).toEqual({
-        allowed: true,
-        accountId: "dbid:1",
-      });
-      const other = new DropboxAuth("key", authWith({ new: "dbid:2" }).http, store);
-      expect((await other.checkUpgradeAccount(tokens({ accessToken: "new", accountId: undefined }))).allowed).toBe(false);
-    });
-
-    it("the stored token lacks an ID: looked up with the stored connection's token", async () => {
-      const store = new MemoryTokenStore();
-      await store.save(tokens({ accountId: undefined, accessToken: "old", expiresAt: Date.now() + 3_600_000 }));
-      const auth = new DropboxAuth("key", authWith({ old: "dbid:1" }).http, store);
-      expect((await auth.checkUpgradeAccount(tokens({ accessToken: "new" }))).allowed).toBe(true);
-      const wrong = new DropboxAuth("key", authWith({ old: "dbid:9" }).http, store);
-      expect((await wrong.checkUpgradeAccount(tokens({ accessToken: "new" }))).allowed).toBe(false);
-    });
-
-    it("an ID that cannot be learned refuses the upgrade", async () => {
-      const store = new MemoryTokenStore();
-      await store.save(tokens());
-      const auth = new DropboxAuth("key", authWith({}).http, store);
-      expect((await auth.checkUpgradeAccount(tokens({ accessToken: "new", accountId: undefined }))).allowed).toBe(false);
-      const empty = new DropboxAuth("key", authWith({}).http, new MemoryTokenStore());
-      expect((await empty.checkUpgradeAccount(tokens())).allowed).toBe(false);
-    });
-  });
-
-  it("the authorize URL asks for the sharing scopes only when requested", () => {
-    const plain = new URL(buildAuthorizeUrl("key", "ch", "st"));
-    expect(plain.searchParams.get("scope")).not.toContain("sharing.");
-    const up = new URL(buildAuthorizeUrl("key", "ch", "st", SHARING_SCOPES));
-    const scopes = up.searchParams.get("scope")!.split(" ");
+  it("the authorize URL always asks for the full scope set, sharing included (9.2)", () => {
+    const url = new URL(buildAuthorizeUrl("key", "ch", "st"));
+    const scopes = url.searchParams.get("scope")!.split(" ");
+    expect(scopes).toEqual([...DROPBOX_SCOPE_LIST]);
     for (const s of SHARING_SCOPES) expect(scopes).toContain(s);
   });
 
@@ -366,10 +304,10 @@ describe("scope upgrade (SHARE-SPEC 9.2)", () => {
         refresh_token: "r2",
         expires_in: 3600,
         account_id: "dbid:1",
-        scope: "account_info.read sharing.read sharing.write",
+        scope: "files.metadata.read sharing.read sharing.write",
       }), store);
     const t = await auth.exchangeCode("code", "verifier", { save: false });
-    expect(t.scopes).toEqual(["account_info.read", "sharing.read", "sharing.write"]);
+    expect(t.scopes).toEqual(["files.metadata.read", "sharing.read", "sharing.write"]);
     expect(await store.load()).toBeNull();
     await auth.storeTokens(t);
     expect((await store.load())?.accessToken).toBe("new");

@@ -41,16 +41,25 @@ export class MemoryTokenStore implements TokenStore {
 
 const AUTHORIZE_URL = "https://www.dropbox.com/oauth2/authorize";
 const TOKEN_URL = "https://api.dropboxapi.com/oauth2/token";
-export const DROPBOX_SCOPES = [
+
+const SYNC_SCOPES: readonly string[] = [
   "files.metadata.read",
   "files.metadata.write",
   "files.content.read",
   "files.content.write",
-  "account_info.read",
-].join(" ");
+];
 
-/** Scopes the sharing feature adds on demand (SHARE-SPEC 9.2). */
-export const SHARING_SCOPES = ["sharing.read", "sharing.write"];
+/** What the sharing feature needs; part of the canonical list below. */
+export const SHARING_SCOPES: readonly string[] = ["sharing.read", "sharing.write"];
+
+/**
+ * The one canonical scope list (SHARE-SPEC 9.2, owner decision
+ * 2026-12-05): sync scopes plus sharing scopes, all requested at
+ * connect. The authorize URL's scope parameter is this list; the
+ * sharing gate checks the SHARING_SCOPES part of it. No scope string
+ * is written anywhere else.
+ */
+export const DROPBOX_SCOPE_LIST: readonly string[] = [...SYNC_SCOPES, ...SHARING_SCOPES];
 
 /** True when the token was granted every scope in `needed`. */
 export function hasScopes(tokens: TokenSet | null, needed: readonly string[]): boolean {
@@ -62,17 +71,15 @@ export function hasScopes(tokens: TokenSet | null, needed: readonly string[]): b
 /**
  * Whether a token from a scope upgrade may replace the stored one
  * (SHARE-SPEC 9.2): only with a connection to upgrade, and only for
- * the same Dropbox account. Both account IDs must be known: a missing
- * one cannot prove the account is the same, so it refuses (callers
- * fill missing IDs first, see DropboxAuth.checkUpgradeAccount).
+ * the same Dropbox account. Both account IDs must be known (they come
+ * from the token responses): a missing one cannot prove the account is
+ * the same, so it refuses.
  */
 export function scopeUpgradeAllowed(previous: TokenSet | null, next: TokenSet): boolean {
   if (!previous) return false;
   if (!previous.accountId || !next.accountId) return false;
   return previous.accountId === next.accountId;
 }
-
-const CURRENT_ACCOUNT_URL = "https://api.dropboxapi.com/2/users/get_current_account";
 
 function parseScopes(scope: unknown): string[] | undefined {
   if (typeof scope !== "string") return undefined;
@@ -86,10 +93,19 @@ export function base64UrlEncode(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export function generateCodeVerifier(): string {
+function randomToken(): string {
   const bytes = new Uint8Array(48);
   crypto.getRandomValues(bytes);
   return base64UrlEncode(bytes);
+}
+
+export function generateCodeVerifier(): string {
+  return randomToken();
+}
+
+/** The OAuth `state` value that ties a redirect to the flow that started it. */
+export function generateOAuthState(): string {
+  return randomToken();
 }
 
 export async function codeChallengeFor(verifier: string): Promise<string> {
@@ -116,9 +132,8 @@ export function buildAuthorizeUrl(
   appKey: string,
   challenge: string,
   state: string,
-  extraScopes: readonly string[] = [],
 ): string {
-  const scope = [DROPBOX_SCOPES, ...extraScopes].join(" ");
+  const scope = DROPBOX_SCOPE_LIST.join(" ");
   const params = new URLSearchParams({
     client_id: appKey,
     response_type: "code",
@@ -181,58 +196,14 @@ export class DropboxAuth {
     return tokens;
   }
 
-  /**
-   * The account a token belongs to, from users/get_current_account
-   * (account_info.read is in the default scopes). Null when the lookup
-   * fails or the answer carries no ID.
-   */
-  async lookupAccountId(access: string): Promise<string | null> {
-    try {
-      const res = await this.http({
-        url: CURRENT_ACCOUNT_URL,
-        method: "POST",
-        headers: { Authorization: `Bearer ${access}` },
-      });
-      if (res.status < 200 || res.status >= 300) return null;
-      const body = jsonOf(res) as { account_id?: unknown } | null;
-      const id = body?.account_id;
-      return typeof id === "string" && id !== "" ? id : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Account check for a scope upgrade (SHARE-SPEC 9.2), against the
-   * token currently stored. An account ID missing on either side is
-   * looked up with that token; if it still cannot be learned, the
-   * upgrade is refused rather than assumed to be the same account.
-   * `accountId` is the upgraded token's ID, to store with it.
-   */
-  async checkUpgradeAccount(next: TokenSet): Promise<{ allowed: boolean; accountId?: string }> {
-    const stored = await this.store.load();
-    if (!stored) return { allowed: false };
-    let previousId = stored.accountId ?? null;
-    if (!previousId) {
-      try {
-        // The store still holds the old token (the upgrade exchanged
-        // with save: false), so this is the old connection's token.
-        previousId = await this.lookupAccountId(await this.accessToken());
-      } catch {
-        previousId = null;
-      }
-    }
-    const nextId = next.accountId ?? (await this.lookupAccountId(next.accessToken));
-    const allowed = scopeUpgradeAllowed(
-      { ...stored, accountId: previousId ?? undefined },
-      { ...next, accountId: nextId ?? undefined },
-    );
-    return allowed && nextId ? { allowed, accountId: nextId } : { allowed: false };
-  }
-
   /** Persist a token set obtained with exchangeCode(..., { save: false }). */
   async storeTokens(tokens: TokenSet): Promise<void> {
     await this.store.save(tokens);
+  }
+
+  /** The stored token set as it is right now (no refresh). */
+  async loadTokens(): Promise<TokenSet | null> {
+    return this.store.load();
   }
 
   /** A currently valid access token, refreshing when needed. */
