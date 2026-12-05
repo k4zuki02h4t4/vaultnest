@@ -13,7 +13,7 @@ import { ProviderError } from "../src/providers/provider";
 import { emptyBase, MemoryBaseStore } from "../src/state/store";
 import { passthroughTransform } from "../src/transform/transform";
 import { mergeMarkdown } from "../src/merge/merge3";
-import { FakeDataAdapter, fakeApp } from "./fake-adapter";
+import { FakeDataAdapter, fakeApp, testTimers } from "./fake-adapter";
 
 const H = (s: string) => `hash-${s}`;
 
@@ -242,6 +242,7 @@ describe("MOVE-SPEC: through the sync service", () => {
     const local = new ObsidianLocalAdapter(fakeApp(adapter));
     local.caseInsensitiveFolders = true;
     const svc = new SyncService({
+    timers: testTimers,
       provider,
       local,
       baseStore: new MemoryBaseStore(),
@@ -347,6 +348,7 @@ describe("audit run-3 C-1/C-2: move race", () => {
     const local = new ObsidianLocalAdapter(fakeApp(adapter));
     local.caseInsensitiveFolders = true;
     const svc = new SyncService({
+    timers: testTimers,
       provider,
       local,
       baseStore: new MemoryBaseStore(),

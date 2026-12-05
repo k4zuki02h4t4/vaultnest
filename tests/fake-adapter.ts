@@ -159,3 +159,13 @@ export function fakeApp(
     fileManager: { trashFile: async () => {} },
   } as unknown as App;
 }
+
+/**
+ * Timers for tests that do not exercise a timeout: nothing ever fires, so
+ * the bounded reads simply wait for the real answer. Tests of the bound
+ * pass their own timers.
+ */
+export const testTimers = {
+  set: (): unknown => ({}),
+  clear: (): void => {},
+};

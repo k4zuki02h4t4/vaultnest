@@ -17,7 +17,7 @@ import { linksAtPath, ProviderError, type ShareLink, type ShareLinks } from "../
 import { SharePhase, type SharePropsChange } from "../src/share/phase";
 import { approvalKey } from "../src/share/plan";
 import { MemoryBaseStore } from "../src/state/store";
-import { FakeDataAdapter, fakeApp } from "./fake-adapter";
+import { FakeDataAdapter, fakeApp, testTimers } from "./fake-adapter";
 import { fakePropsWriter, frontmatterOf, miniYaml, note, textOf, utf8 } from "./share-helpers";
 
 // ---------------------------------------------------------------------------
@@ -61,6 +61,7 @@ function device(
   const local = new ObsidianLocalAdapter(fakeApp(adapter));
   local.caseInsensitiveFolders = true;
   const svc = new SyncService({
+    timers: testTimers,
     provider,
     local,
     baseStore,
@@ -1195,6 +1196,7 @@ describe("whole-phase stops and re-checks", () => {
     const local = new ObsidianLocalAdapter(fakeApp(adapter));
     const settings = { ...DEFAULT_SETTINGS, sharingEnabled: true, sharingConfirmed: true };
     const svc = new SyncService({
+    timers: testTimers,
       provider,
       local,
       baseStore: new MemoryBaseStore(),

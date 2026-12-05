@@ -1,4 +1,9 @@
-import { executePlan, type ExecutionReport, type VersionSink } from "../engine/executor";
+import {
+  executePlan,
+  type ExecutionReport,
+  type LocalAdapter,
+  type VersionSink,
+} from "../engine/executor";
 import {
   assessSituation,
   INVALID_MARKER_ID,
@@ -30,6 +35,7 @@ import {
 } from "../state/store";
 import { passthroughTransform } from "../transform/transform";
 import type { RenameJournal } from "../engine/move";
+import type { DeleteWitnessLog } from "../engine/witness";
 import type { PresentFile } from "../engine/types";
 import {
   isShareTarget,
@@ -101,6 +107,19 @@ export interface SyncServiceDeps {
    */
   accountId?: string;
   versions: VersionSink;
+  /** Wall clock in ms for the self-delete marks' expiry; tests inject it. */
+  nowMs?: () => number;
+  /**
+   * Timer seam for the bound on the base-keys read (the app passes window
+   * timers). Required: the bound must not depend on the caller remembering it.
+   */
+  timers: { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void };
+  /**
+   * Plugin-level arrival-order queue for witness-log events, shared across
+   * service rebuilds and with the plugin's own create handler (SEC-11).
+   * Defaults to a queue private to this service.
+   */
+  witnessQueue?: (task: () => Promise<void>) => Promise<void>;
   settings: () => VaultNestSettings;
   events: SyncServiceEvents;
   logger: Logger;
@@ -139,6 +158,13 @@ export interface SyncServiceDeps {
    * survives service rebuilds. Optional: hash pairing still works.
    */
   renameJournal?: RenameJournal;
+  /**
+   * Persistent log of deletions the plugin saw happen in this vault
+   * (witness.ts). Owned by the plugin so it survives service rebuilds.
+   * Absent: every deletion is unwitnessed (the guard's fail-safe
+   * default).
+   */
+  witness?: DeleteWitnessLog;
   /** The app side of note sharing (SHARE-SPEC). Absent: no share phase. */
   share?: ShareHost;
 }
@@ -206,6 +232,12 @@ const SHARE_INVENTORY_MS = 10 * 60 * 1000;
 const SHARE_FAILING_AFTER = 3;
 
 const MAX_REPLAN_ROUNDS = 3;
+/** How long a trash the executor announced may wait for its delete event. */
+const SELF_DELETE_TTL_MS = 60 * 1000;
+/** Expired marks are swept at most this often (a mass trash marks N paths). */
+const SELF_DELETE_SWEEP_MS = 10 * 1000;
+/** Bound on the base-keys read a witness event waits for. */
+const BASE_KEYS_TIMEOUT_MS = 5000;
 const MERGE_BASE_CACHE_LIMIT = 1024 * 1024;
 const RUN_CACHE_FILE_LIMIT = 10 * 1024 * 1024;
 const RUN_CACHE_TOTAL_LIMIT = 50 * 1024 * 1024;
@@ -351,7 +383,203 @@ export class SyncService {
   private shareNoticeKeys = new Set<string>();
   private shareFailureCounts = new Map<string, number>();
 
+  /**
+   * The latest base this service loaded (the executor's working copy,
+   * mutated as ops settle). Delete events are matched against it, so
+   * "known to the plugin" means "present in the base". Null until the
+   * first run.
+   */
+  private knownBase: BaseStoreData | null = null;
+  /**
+   * Entry paths read from the stored base while knownBase is still null
+   * (startup, after a rebuild); undefined = not read yet, null = there
+   * is no base. Read once, through the keys-only path so the shared
+   * store's diff snapshot is untouched.
+   */
+  private storedKeys: ReadonlySet<string> | null | undefined = undefined;
+  private storedKeysLoad: Promise<ReadonlySet<string> | null> | null = null;
+  /** The pending keys read already timed out once: later events skip waiting on it. */
+  private storedKeysStalled = false;
+  /**
+   * Witness-log events in arrival order (SEC-1): a delete waits on the
+   * base read, and a create or a post-run consume that arrives meanwhile
+   * must not overtake it.
+   */
+  private witnessEvents: Promise<void> = Promise.resolve();
+  /**
+   * Paths the executor is trashing itself, with an expiry. The vault
+   * "delete" event such a trash causes is the sync's own doing, not a
+   * user deletion, and must not become a witness (PER-3). Marked before
+   * the trash call and consumed by the event, whenever it arrives; an
+   * event that never comes expires.
+   */
+  private readonly selfDeletes = new Map<string, number>();
+  private lastSelfDeleteSweep = 0;
+  /**
+   * Signature of the guard-confirmed plan whose delete-local ops failed
+   * (typically: the safety copy cannot be saved). The same plan is not
+   * confirmed again every round; the deletions still need their copy.
+   */
+  private approvedFailingSignature: string | null = null;
+
   constructor(private readonly deps: SyncServiceDeps) {}
+
+  private enqueueWitness(task: () => Promise<void>): Promise<void> {
+    if (this.deps.witnessQueue) return this.deps.witnessQueue(task);
+    const run = this.witnessEvents.then(task);
+    this.witnessEvents = run.catch(() => undefined);
+    return run;
+  }
+
+  private clockMs(): number {
+    return (this.deps.nowMs ?? Date.now)();
+  }
+
+  private markSelfDelete(path: string): void {
+    const now = this.clockMs();
+    // Throttled: a sweep per mark made a mass trash O(n^2). takeSelfDelete
+    // checks the expiry itself, so a lingering expired mark is harmless.
+    if (now - this.lastSelfDeleteSweep >= SELF_DELETE_SWEEP_MS) {
+      this.lastSelfDeleteSweep = now;
+      for (const [key, expires] of this.selfDeletes) {
+        if (expires <= now) this.selfDeletes.delete(key);
+      }
+    }
+    this.selfDeletes.set(normalizePath(path), now + SELF_DELETE_TTL_MS);
+  }
+
+  /** True (and the mark is spent) when this delete event is our own trash. */
+  private takeSelfDelete(path: string): boolean {
+    const key = normalizePath(path);
+    const expires = this.selfDeletes.get(key);
+    if (expires === undefined) return false;
+    this.selfDeletes.delete(key);
+    return expires > this.clockMs();
+  }
+
+  /** Executor-facing adapter: announces each trash so its echo is not witnessed. */
+  private selfAwareLocal(): LocalAdapter {
+    const local = this.deps.local;
+    return {
+      read: (p) => local.read(p),
+      write: (p, bytes) => local.write(p, bytes),
+      exists: (p) => local.exists(p),
+      trash: async (p) => {
+        this.markSelfDelete(p);
+        try {
+          await local.trash(p);
+        } catch (err) {
+          this.selfDeletes.delete(normalizePath(p));
+          throw err;
+        }
+      },
+    };
+  }
+
+  private loadStoredKeys(): Promise<ReadonlySet<string> | null> {
+    this.storedKeysLoad ??= (async () => {
+      const store = this.deps.baseStore;
+      let keys: ReadonlySet<string> | null;
+      if (store.loadKeys) keys = await store.loadKeys();
+      else {
+        const stored = await store.load();
+        keys = stored ? new Set(Object.keys(stored.entries)) : null;
+      }
+      // Once knownBase has taken over the cached set would only pin memory.
+      if (!this.knownBase) this.storedKeys = keys;
+      return keys;
+    })().finally(() => {
+      this.storedKeysLoad = null;
+      this.storedKeysStalled = false;
+    });
+    return this.storedKeysLoad;
+  }
+
+  /** The keys read, or undefined when it did not answer in time. */
+  private boundedKeysLoad(): Promise<ReadonlySet<string> | null | undefined> {
+    const load = this.loadStoredKeys();
+    const timers = this.deps.timers;
+    return new Promise((resolve, reject) => {
+      const timer = timers.set(() => {
+        this.storedKeysStalled = true;
+        this.deps.logger.warn("base keys read did not answer in time; delete treated as unwitnessed");
+        resolve(undefined);
+      }, BASE_KEYS_TIMEOUT_MS);
+      load.then(
+        (v) => {
+          timers.clear(timer);
+          resolve(v);
+        },
+        (err: unknown) => {
+          timers.clear(timer);
+          reject(err instanceof Error ? err : new Error(String(err)));
+        },
+      );
+    });
+  }
+
+  /** Which paths the plugin knows from the base; null when unknown. */
+  private async baseView(): Promise<{ has: (p: string) => boolean; keys: () => Iterable<string> } | null> {
+    if (this.knownBase) {
+      const entries = this.knownBase.entries;
+      return { has: (p) => Object.hasOwn(entries, p), keys: () => Object.keys(entries) };
+    }
+    let keys: ReadonlySet<string> | null | undefined = this.storedKeys;
+    if (keys === undefined) {
+      // The keys read has no timeout of its own, and the witness queue
+      // sits in front of a sync run's consume: a stuck read must make the
+      // event "unwitnessed", not stall the run.
+      if (this.storedKeysStalled) return null;
+      keys = await this.boundedKeysLoad();
+      if (keys === undefined) return null;
+    }
+    return keys ? { has: (p) => keys.has(p), keys: () => keys } : null;
+  }
+
+  /**
+   * An Obsidian "delete" event. Recorded as a witnessed deletion only
+   * for files with a base entry; an unknown path, or an unreadable
+   * base, records nothing (unwitnessed: the confirmation side). A
+   * deleted folder is witnessed for every base file under it, in one
+   * pass and one record. The sync's own trashes are not recorded.
+   */
+  noteLocalDelete(path: string, isFolder: boolean): Promise<void> {
+    const witness = this.deps.witness;
+    if (!witness || this.disposed) return Promise.resolve();
+    if (!isFolder && this.takeSelfDelete(path)) return Promise.resolve();
+    return this.enqueueWitness(async () => {
+      try {
+        if (this.disposed) return;
+        const view = await this.baseView();
+        if (!view) return;
+        if (!isFolder) {
+          await witness.record(path, view.has(path));
+          return;
+        }
+        const prefix = `${path}/`;
+        const hits: string[] = [];
+        for (const known of view.keys()) {
+          if (known.startsWith(prefix)) hits.push(known);
+        }
+        await witness.recordMany(hits);
+      } catch (err) {
+        this.deps.logger.warn(`delete event not recorded: ${String(err)}`);
+      }
+    });
+  }
+
+  /** An Obsidian "create" event: the file is back, so a pending witnessed deletion is moot. */
+  noteLocalCreate(path: string): Promise<void> {
+    const witness = this.deps.witness;
+    if (!witness) return Promise.resolve();
+    return this.enqueueWitness(async () => {
+      try {
+        await witness.forget(path);
+      } catch (err) {
+        this.deps.logger.warn(`create event not applied to the witness log: ${String(err)}`);
+      }
+    });
+  }
 
   /** Stop this service for good (rebuild/disconnect): no new runs start,
    *  and the current loop drains without iterating again (review R5-M1). */
@@ -1266,6 +1494,12 @@ export class SyncService {
     // Only a round that reaches its end leaves a state for the share
     // phase: a halt, error or stop in any round leaves none.
     this.runState = null;
+    // The no-re-ask memory spans only an uninterrupted retry sequence: it
+    // is read here and cleared, and only the end of an executed round
+    // stores it again. A decline, halt, error or stop in between (every
+    // early return) therefore forgets it.
+    const approvedFailing = this.approvedFailingSignature;
+    this.approvedFailingSignature = null;
     if (this.disposed) return;
     // Reset the deferred record at the door of a fresh run, so a
     // halt or error later cannot leave a stale count on the status
@@ -1302,6 +1536,8 @@ export class SyncService {
     try {
       const stored = await this.deps.baseStore.load();
       const base: BaseStoreData = stored ?? emptyBase();
+      this.knownBase = base;
+      this.storedKeys = undefined; // knownBase answers from here on
       // "Has state" means a sync against the CURRENT account has
       // happened. A base left by an account switch
       // (baseForAccountSwitch) keeps only the vault id — for the
@@ -1473,6 +1709,23 @@ export class SyncService {
         }
       }
 
+      // Witnessed deletions for this plan: prune what no longer applies
+      // (file back on disk, path left the base, stale) and take a
+      // snapshot. An unreadable log yields an empty set: unwitnessed.
+      let witnessed = new Set<string>();
+      if (this.deps.witness) {
+        try {
+          witnessed = await this.deps.witness.snapshot({
+            existsLocally: (p) => scan.files.has(p),
+            inBase: (p) => Object.hasOwn(base.entries, p),
+            // A delete recorded after the scan began was not seen by it.
+            scanStartedAt: tScan,
+          });
+        } catch (err) {
+          logger.warn(`witness log unavailable; deletions treated as unwitnessed: ${String(err)}`);
+        }
+      }
+
       const planned = planWithGuards(
         triplets,
         mode,
@@ -1486,6 +1739,7 @@ export class SyncService {
               hints: this.deps.renameJournal,
             }
           : undefined,
+        witnessed,
       );
       let ops = planned.ops;
       this.runPlanned.push(...ops);
@@ -1535,6 +1789,8 @@ export class SyncService {
       // prompt or execute: the new service owns the vault now (R6-M1).
       if (this.disposed) return;
 
+      // The plan this run's confirmation (if any) was for.
+      let confirmedSignature: string | null = null;
       if (planned.safety.requiresConfirmation) {
         // Declining once must not re-prompt on every trigger for the
         // identical plan (review N24).
@@ -1546,14 +1802,23 @@ export class SyncService {
           events.onStatus("idle", "cancelled");
           return;
         }
-        const approved = await events.onMassDeletionConfirm(planned.safety, ops);
-        if (!approved) {
-          this.declinedSignature = signature;
-          logger.info("sync cancelled at a safety guard");
-          events.onStatus("idle", "cancelled");
-          return;
+        if (signature === approvedFailing) {
+          // The user confirmed exactly this plan and its deletions
+          // failed (no safety copy, say). Asking again every round
+          // would not change that; the executor still refuses to
+          // delete without the copy, so retrying unasked is safe.
+          logger.info("guard prompt skipped: identical plan already confirmed, retrying its failed deletions");
+        } else {
+          const approved = await events.onMassDeletionConfirm(planned.safety, ops);
+          if (!approved) {
+            this.declinedSignature = signature;
+            logger.info("sync cancelled at a safety guard");
+            events.onStatus("idle", "cancelled");
+            return;
+          }
         }
         this.declinedSignature = null;
+        confirmedSignature = signature;
       }
 
       if (this.disposed) return;
@@ -1561,7 +1826,7 @@ export class SyncService {
       const tExec = Date.now();
       const report: ExecutionReport = await executePlan(ops, triplets, {
         provider,
-        local: this.deps.local,
+        local: this.selfAwareLocal(),
         transform: passthroughTransform,
         base,
         commitBase: async (b) => {
@@ -1581,6 +1846,30 @@ export class SyncService {
         mergeBaseCacheLimit: MERGE_BASE_CACHE_LIMIT,
         localStat: async (path) => this.deps.local.statOf(path),
       });
+
+      // Ops that settled a path consume its witnessed deletion (also
+      // the sync's own trash, whose delete event must not linger).
+      if (this.deps.witness && report.applied.length > 0) {
+        const settled = report.applied
+          .filter((o) => o.type === "delete-remote" || o.type === "delete-local" || o.type === "drop-base")
+          .map((o) => o.path);
+        const witness = this.deps.witness;
+        await this.enqueueWitness(async () => {
+          try {
+            await witness.consume(settled);
+          } catch (err) {
+            logger.warn(`witness log not updated: ${String(err)}`);
+          }
+        });
+      }
+
+      // A confirmed plan whose delete-local ops failed is remembered so
+      // the next round does not ask again for the same set; anything
+      // else (all applied, or a different plan) forgets it.
+      this.approvedFailingSignature =
+        confirmedSignature !== null && report.failed.some((f) => f.op.type === "delete-local")
+          ? confirmedSignature
+          : null;
 
       // When disposed mid-execution, leave the final save to the new
       // service: this run's store snapshot may be stale (review R6-M1).
@@ -1618,12 +1907,14 @@ export class SyncService {
       logger.info(
         `sync done: ${report.applied.length} applied, ${report.failed.length} failed, ${this.lastDeferred.length} deferred`,
       );
-      events.onStatus(
-        "idle",
-        this.lastBlocked.length > 0
-          ? `${this.lastBlocked.length} blocked`
-          : undefined,
-      );
+      // Failed ops are visible here, not only in the log: a deletion
+      // that cannot get its safety copy (store full, path too long)
+      // fails on every round, and this is the line the user can see.
+      const detail = [
+        this.lastBlocked.length > 0 ? `${this.lastBlocked.length} blocked` : null,
+        report.failed.length > 0 ? `${report.failed.length} failed` : null,
+      ].filter((x): x is string => x !== null);
+      events.onStatus("idle", detail.length > 0 ? detail.join(", ") : undefined);
 
       if (!this.disposed) {
         this.runState = {

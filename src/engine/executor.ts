@@ -481,7 +481,37 @@ async function deleteLocal(op: Operation, t: FileTriplet, deps: ExecutorDeps): P
     delete deps.base.entries[op.path];
     return true;
   }
-  if (!t.base || (await sha256Hex(current)) !== t.base.hash) return false;
+  const currentHash = await sha256Hex(current);
+  if (!t.base || currentHash !== t.base.hash) return false;
+  // Soft delete. A delete-local op is UNWITNESSED by definition: it
+  // comes from the remote side and nobody was seen deleting the file
+  // here (guard.ts, witnessed vs unwitnessed). So before the file goes
+  // to the trash, its bytes are copied into the version store, which
+  // guarantees a copy no older than its freshness bound (a duplicate
+  // is only reused while fresh) and never evicts it early. If the copy
+  // cannot be saved the op fails (executePlan logs "op failed" and
+  // lists it in report.failed), the file is NOT trashed, and the base
+  // entry stays, so the next sync retries. An unwitnessed delete never
+  // proceeds without its copy. The error names the cause (store full,
+  // path too long, ...) because that line is what the user can find.
+  // There is deliberately no "witnessed" variant: a deletion the plugin
+  // saw the user make is a delete-remote, which needs no local copy.
+  try {
+    await deps.versions.save(op.path, "local", current);
+  } catch (err) {
+    throw new Error(
+      `not deleted, the safety copy could not be saved (${err instanceof Error ? err.message : String(err)}): ${op.path}`,
+      { cause: err },
+    );
+  }
+  // Re-verify right before trashing (SEC-2): the copy took time, and
+  // what gets trashed must be exactly the bytes that were copied. A
+  // changed, replaced or vanished file fails the op instead; the next
+  // plan works from the file as it is now.
+  const beforeTrash = await deps.local.read(op.path);
+  if (!beforeTrash || (await sha256Hex(beforeTrash)) !== currentHash) {
+    throw new Error(`not deleted, the file changed after its safety copy was saved: ${op.path}`);
+  }
   await deps.local.trash(op.path);
   delete deps.base.entries[op.path];
   return true;

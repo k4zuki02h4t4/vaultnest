@@ -10,7 +10,7 @@ import { Logger } from "../src/log/log";
 import { MemoryProvider } from "../src/providers/memory";
 import type { LayoutOutcome, RemoteEntry } from "../src/providers/provider";
 import { MemoryBaseStore } from "../src/state/store";
-import { FakeDataAdapter, fakeApp } from "./fake-adapter";
+import { FakeDataAdapter, fakeApp, testTimers } from "./fake-adapter";
 
 // Regression tests for audit run-2 (confirmed, low): the pre-execution
 // phases of runOnce — layout preparation, listing, the marker write,
@@ -97,6 +97,7 @@ function makeService(
   const local = new ObsidianLocalAdapter(fakeApp(adapter));
   local.caseInsensitiveFolders = provider.capabilities.caseInsensitivePaths;
   return new SyncService({
+    timers: testTimers,
     provider,
     local,
     baseStore,

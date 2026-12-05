@@ -14,6 +14,9 @@ import {
   type SettingDefinitionItem,
 } from "obsidian";
 import { RenameJournal } from "./engine/move";
+import { massDeletionBody } from "./app/guard-copy";
+import { DeleteWitnessLog } from "./engine/witness";
+import { IndexedDbWitnessPersistence } from "./app/witness-store";
 import { normalizePath, pathKey } from "./engine/paths";
 import type { SharePropsChange, WriteOutcome } from "./share/phase";
 import { approvalKey, type ShareAction } from "./share/plan";
@@ -137,6 +140,24 @@ export default class VaultNestPlugin extends Plugin {
   private pendingAuth: PendingAuth | null = null;
   /** Rename events for carrying renames as moves (MOVE-SPEC 3.3). Dropbox folds case. */
   private renameJournal = new RenameJournal(() => true);
+  /** Deletions seen happening in this vault; persistent (engine/witness.ts). */
+  private witness: DeleteWitnessLog | null = null;
+  /**
+   * The one version store of the plugin: the startup prune and every
+   * service share it, so its lock, inventory and byte accounting are one.
+   */
+  private readonly versionStore = new FileVersionStore(this.app, undefined, undefined, this.logger);
+  /**
+   * Witness-log events in arrival order, across service rebuilds: the
+   * service's delete/create/consume tasks and a create seen while no
+   * service exists all queue here, so none overtakes another.
+   */
+  private witnessEvents: Promise<void> = Promise.resolve();
+  private readonly enqueueWitness = (task: () => Promise<void>): Promise<void> => {
+    const run = this.witnessEvents.then(task);
+    this.witnessEvents = run.catch(() => undefined);
+    return run;
+  };
 
   override async onload(): Promise<void> {
     // data.json is vault content and therefore untrusted input: every
@@ -144,6 +165,20 @@ export default class VaultNestPlugin extends Plugin {
     // (audit A-3). Unknown keys never enter the settings object.
     this.settings = sanitizeSettings(await this.loadData());
     this.instanceId = this.resolveInstanceId();
+    this.witness = new DeleteWitnessLog(
+      new IndexedDbWitnessPersistence(`vaultnest-${this.instanceId}-witness`),
+      () => Date.now(),
+      this.logger,
+      {
+        set: (fn, ms) => window.setTimeout(fn, ms),
+        clear: (handle) => window.clearTimeout(handle as number),
+      },
+      // The IO timeout uses the same window timers.
+      {
+        set: (fn, ms) => window.setTimeout(fn, ms),
+        clear: (handle) => window.clearTimeout(handle as number),
+      },
+    );
     // Settle "a token is stored" before the settings page is first drawn,
     // so the first render does not trigger a second full rebuild.
     await this.tokenPresence.refresh().catch(() => undefined);
@@ -197,7 +232,7 @@ export default class VaultNestPlugin extends Plugin {
     this.addSettingTab(this.settingTab);
     await this.rebuildService();
     // Housekeeping only: a rejection must not surface as unhandled.
-    void new FileVersionStore(this.app).prune().catch(() => {});
+    void this.versionStore.prune().catch(() => {});
 
     this.app.workspace.onLayoutReady(() => {
       // Files already open at load need no tracker seeding: a
@@ -223,6 +258,24 @@ export default class VaultNestPlugin extends Plugin {
     this.registerEvent(
       this.app.vault.on("delete", (file) => {
         this.openTracker.forget(file.path);
+        // A deletion seen here is not a phantom one: the sync guard
+        // lets it propagate silently (engine/witness.ts). The service
+        // records it only for files it knows from the base.
+        void this.service?.noteLocalDelete(file.path, !(file instanceof TFile));
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("create", (file) => {
+        // The file is back: its pending witnessed deletion is moot.
+        // With no service (a rebuild in progress) the log is told
+        // through the same arrival-order queue the service uses, so the
+        // event is not lost to the window and cannot overtake a delete
+        // still queued there.
+        if (this.service) void this.service.noteLocalCreate(file.path);
+        else {
+          const witness = this.witness;
+          if (witness) void this.enqueueWitness(() => witness.forget(file.path)).catch(() => {});
+        }
       }),
     );
     this.registerEvent(
@@ -292,6 +345,8 @@ export default class VaultNestPlugin extends Plugin {
 
   override onunload(): void {
     if (this.debounceTimer !== null) window.clearTimeout(this.debounceTimer);
+    // Write out witnessed deletions still waiting for their coalesced save.
+    void this.witness?.flush();
     // The third lifecycle exit must stop the service like disconnect
     // and rebuild do: a disabled plugin must not keep mutating the
     // vault, and a reload must not leave the old service running
@@ -393,6 +448,8 @@ export default class VaultNestPlugin extends Plugin {
       new Notice(t(this.locale, "notice.authFailed"));
       this.logger.warn("Dropbox authorization failed");
       await this.safeRebuild();
+      // A failed exchange may still have replaced or kept a token: re-read it.
+      await this.tokenPresence.refresh().catch(() => undefined);
       this.settingsGate.request();
       return;
     }
@@ -451,6 +508,9 @@ export default class VaultNestPlugin extends Plugin {
       this.logger.warn("could not start revoking the replaced Dropbox token");
     }
     this.authBroken = false;
+    // The token is stored: record it now (requests the redraw) instead of
+    // relying on the service rebuild below to notice.
+    this.tokenPresence.set(true);
     new Notice(t(this.locale, "notice.connected"));
     try {
       // A new token carries its own scopes: the sharing stop lifts
@@ -498,6 +558,11 @@ export default class VaultNestPlugin extends Plugin {
       // linked; tell the user where to close it for good (audit A-5).
       new Notice(t(this.locale, "notice.revokeFailed"), 10_000);
     }
+  }
+
+  /** Last known "a token is stored"; the settings snapshot and row context read this. */
+  get hasStoredToken(): boolean {
+    return this.tokenPresence.present;
   }
 
   async isConnected(): Promise<boolean> {
@@ -1018,6 +1083,7 @@ export default class VaultNestPlugin extends Plugin {
     let svc: SyncService | null = null;
     const deps: SyncServiceDeps = {
       renameJournal: this.renameJournal,
+      witness: this.witness ?? undefined,
       share: {
         parseYaml: (yaml) => parseYaml(yaml) as unknown,
         writeProps: (path, change) =>
@@ -1034,7 +1100,12 @@ export default class VaultNestPlugin extends Plugin {
       local,
       baseStore,
       accountId,
-      versions: new FileVersionStore(this.app),
+      versions: this.versionStore,
+      witnessQueue: this.enqueueWitness,
+      timers: {
+        set: (fn, ms) => window.setTimeout(fn, ms),
+        clear: (handle) => window.clearTimeout(handle as number),
+      },
       settings: () => this.settings,
       events: {
         // Only the current service may drive the status bar.
@@ -1046,7 +1117,7 @@ export default class VaultNestPlugin extends Plugin {
             new ConfirmModal(
               this.app,
               t(this.locale, "modal.massDeletion.title"),
-              report.reasons.join("\n"),
+              massDeletionBody(this.locale, report),
               (ok) => resolve(ok),
             ).open();
           });
@@ -1416,6 +1487,8 @@ class VaultNestSettingTab extends PluginSettingTab {
     const s = plugin.settings;
     const svc = plugin.syncService;
     return {
+      // The same live state the settings snapshot uses (TokenPresence).
+      connected: plugin.hasStoredToken,
       hasSharing: svc?.hasSharing() ?? false,
       sharingOn: s.sharingEnabled && s.sharingConfirmed,
       shareBlockedByEncryption: svc?.shareBlockedByEncryption() ?? false,

@@ -5,7 +5,9 @@ import type { FileTriplet, Operation } from "./types";
  *  - assessSituation: "is one side's whole picture broken?" checked before
  *    a plan is even made (empty-vault detection).
  *  - checkMassDeletion: "is the finished plan dangerous?" checked before
- *    execution. Automatic sync never bypasses it.
+ *    execution. Automatic sync never bypasses it. It judges only deletions
+ *    nobody was seen making (unwitnessed); deletions the user made in this
+ *    vault propagate silently.
  */
 
 export interface SituationInput {
@@ -115,34 +117,65 @@ export const DEFAULT_MASS_DELETION_THRESHOLDS: MassDeletionThresholds = {
 
 export interface MassDeletionReport {
   requiresConfirmation: boolean;
+  /** UNWITNESSED local deletions in the plan (all delete-local ops). */
   deleteLocalCount: number;
+  /** UNWITNESSED remote deletions in the plan. */
   deleteRemoteCount: number;
+  /** Remote deletions whose local deletion the plugin saw happen. They
+   *  never count toward the thresholds. */
+  witnessedDeleteRemoteCount: number;
+  /** True when the unwitnessed local deletions alone tripped a threshold. */
+  deleteLocalFlagged: boolean;
+  /** True when the unwitnessed remote deletions alone tripped a threshold. */
+  deleteRemoteFlagged: boolean;
   reasons: string[];
 }
 
+/**
+ * Mass-deletion guard, witnessed vs unwitnessed. The guard exists for
+ * PHANTOM deletions: ones nobody made (a scan that undercounts, base
+ * drift, a partial remote listing). So the thresholds (count and ratio,
+ * per side, values unchanged) apply to the UNWITNESSED subset only:
+ *  - delete-remote with a witnessed local delete (`witnessed` holds its
+ *    path; see witness.ts) is explained: the user deleted it, the plugin
+ *    saw it. It is counted separately and never trips the guard.
+ *  - delete-remote without a witness is unwitnessed.
+ *  - delete-local is unwitnessed by definition: it originates from the
+ *    remote side, and nothing was seen locally.
+ * With no witnesses supplied, every deletion is unwitnessed, which is
+ * the behavior before witnesses existed (and the fail-safe default).
+ * Ratios still divide by the side's full file count.
+ */
 export function checkMassDeletion(
   ops: readonly Operation[],
   totals: { localTotal: number; remoteTotal: number },
   thresholds: MassDeletionThresholds = DEFAULT_MASS_DELETION_THRESHOLDS,
+  witnessed: ReadonlySet<string> = new Set<string>(),
 ): MassDeletionReport {
   const deleteLocalCount = ops.filter((o) => o.type === "delete-local").length;
-  const deleteRemoteCount = ops.filter((o) => o.type === "delete-remote").length;
+  let deleteRemoteCount = 0;
+  let witnessedDeleteRemoteCount = 0;
+  for (const o of ops) {
+    if (o.type !== "delete-remote") continue;
+    if (witnessed.has(o.path)) witnessedDeleteRemoteCount += 1;
+    else deleteRemoteCount += 1;
+  }
   const reasons: string[] = [];
 
-  if (
+  const deleteLocalFlagged =
     deleteLocalCount > thresholds.count ||
-    (totals.localTotal > 0 && deleteLocalCount / totals.localTotal > thresholds.ratio)
-  ) {
+    (totals.localTotal > 0 && deleteLocalCount / totals.localTotal > thresholds.ratio);
+  if (deleteLocalFlagged) {
     reasons.push(
-      `plan deletes ${deleteLocalCount} local files (threshold: ${thresholds.count} files or ${Math.round(thresholds.ratio * 100)}%)`,
+      `plan deletes ${deleteLocalCount} local files that were not deleted on this device (threshold: ${thresholds.count} files or ${Math.round(thresholds.ratio * 100)}%)`,
     );
   }
-  if (
+  const deleteRemoteFlagged =
     deleteRemoteCount > thresholds.count ||
-    (totals.remoteTotal > 0 && deleteRemoteCount / totals.remoteTotal > thresholds.ratio)
-  ) {
+    (totals.remoteTotal > 0 && deleteRemoteCount / totals.remoteTotal > thresholds.ratio);
+  if (deleteRemoteFlagged) {
     reasons.push(
-      `plan deletes ${deleteRemoteCount} remote files (threshold: ${thresholds.count} files or ${Math.round(thresholds.ratio * 100)}%)`,
+      `plan deletes ${deleteRemoteCount} remote files whose deletion was not seen on this device (threshold: ${thresholds.count} files or ${Math.round(thresholds.ratio * 100)}%)`,
     );
   }
 
@@ -150,6 +183,9 @@ export function checkMassDeletion(
     requiresConfirmation: reasons.length > 0,
     deleteLocalCount,
     deleteRemoteCount,
+    witnessedDeleteRemoteCount,
+    deleteLocalFlagged,
+    deleteRemoteFlagged,
     reasons,
   };
 }
@@ -163,13 +199,25 @@ export function checkMassDeletion(
 export function checkMassEmptying(
   triplets: readonly FileTriplet[],
   thresholds: MassDeletionThresholds = DEFAULT_MASS_DELETION_THRESHOLDS,
-): { requiresConfirmation: boolean; emptiedCount: number; reasons: string[] } {
+): {
+  requiresConfirmation: boolean;
+  emptiedCount: number;
+  /** Emptied in this vault (would overwrite the remote copy). */
+  emptiedLocalCount: number;
+  /** Emptied in the remote (would overwrite this vault's copy). */
+  emptiedRemoteCount: number;
+  reasons: string[];
+} {
   let emptiedCount = 0;
+  let emptiedLocalCount = 0;
+  let emptiedRemoteCount = 0;
   for (const t of triplets) {
     if (!t.base || t.base.size === 0) continue;
     const localEmptied = t.local !== null && t.local.size === 0 && t.remote?.hash === t.base.hash;
     const remoteEmptied =
       t.remote !== null && t.remote.size === 0 && t.local?.hash === t.base.hash;
+    if (localEmptied) emptiedLocalCount += 1;
+    if (remoteEmptied) emptiedRemoteCount += 1;
     if (localEmptied || remoteEmptied) emptiedCount += 1;
   }
   const total = triplets.length;
@@ -182,5 +230,11 @@ export function checkMassEmptying(
       `plan overwrites ${emptiedCount} previously non-empty files with empty content (threshold: ${thresholds.count} files or ${Math.round(thresholds.ratio * 100)}%)`,
     );
   }
-  return { requiresConfirmation: reasons.length > 0, emptiedCount, reasons };
+  return {
+    requiresConfirmation: reasons.length > 0,
+    emptiedCount,
+    emptiedLocalCount,
+    emptiedRemoteCount,
+    reasons,
+  };
 }

@@ -79,6 +79,31 @@ export class IndexedDbBaseStore implements BaseStore {
     }
   }
 
+  /**
+   * The entry paths only. Unlike load() this leaves `savedEntries`
+   * alone (the next save would otherwise rewrite every entry once) and
+   * never switches the store to its memory fallback: a failure is just
+   * "unknown" (null).
+   */
+  async loadKeys(): Promise<ReadonlySet<string> | null> {
+    if (this.useMemory) {
+      return this.memoryFallback ? new Set(Object.keys(this.memoryFallback.entries)) : null;
+    }
+    try {
+      const db = await this.open();
+      const meta = await this.get<BaseMeta>(db, META_STORE, META_KEY);
+      if (!meta) return null;
+      const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+        const req = db.transaction(ENTRY_STORE, "readonly").objectStore(ENTRY_STORE).getAllKeys();
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(asError(req.error, "IndexedDB read failed"));
+      });
+      return new Set(keys as string[]);
+    } catch {
+      return null;
+    }
+  }
+
   async save(data: BaseStoreData): Promise<void> {
     return this.saveAttempt(data, false);
   }

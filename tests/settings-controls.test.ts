@@ -11,6 +11,7 @@ import {
 } from "../src/app/settings-controls";
 
 const ctx = (over: Partial<RowContext> = {}): RowContext => ({
+  connected: true,
   hasSharing: false,
   sharingOn: false,
   shareBlockedByEncryption: false,
@@ -144,5 +145,39 @@ describe("row plan", () => {
   it("plan has no duplicate ids", () => {
     const ids = ROW_PLAN.map(([id]) => id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("visibility when not connected", () => {
+  const busy = {
+    hasSharing: true,
+    sharingOn: true,
+    shareBlockedByEncryption: true,
+    sharingScopeBlocked: true,
+    sharingMarkerLost: true,
+    sharingPaused: true,
+    hasPendingBatches: true,
+  };
+
+  it("shows only connection and support, whatever else is true", () => {
+    const only = ["connection", "support.heading", "debugLog"];
+    expect(visibleRows(ctx({ connected: false }))).toEqual(only);
+    expect(visibleRows(ctx({ connected: false, ...busy }))).toEqual(only);
+  });
+
+  it("connected shows the full set", () => {
+    expect(visibleRows(ctx(busy))).toEqual(ROW_PLAN.map(([id]) => id));
+    expect(visibleRows(ctx())).toEqual([
+      "connection", "autoSync", "paused", "resetLink", "trustLocal", "repairMarker",
+      "support.heading", "debugLog",
+    ]);
+  });
+
+  it("flipping connected flips the set both ways", () => {
+    const off = visibleRows(ctx({ ...busy, connected: false }));
+    const on = visibleRows(ctx({ ...busy, connected: true }));
+    expect(off).toHaveLength(3);
+    expect(on.length).toBeGreaterThan(off.length);
+    expect(visibleRows(ctx({ ...busy, connected: false }))).toEqual(off);
   });
 });

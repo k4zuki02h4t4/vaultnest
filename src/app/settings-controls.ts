@@ -32,6 +32,12 @@ export async function writeBoolControl(
 
 /** State the row visibility depends on. */
 export interface RowContext {
+  /**
+   * A token is stored (the live TokenPresence state). Fail-safe: when the
+   * state is unknown or the token store is unreadable this is false, so
+   * only the connection row (the way back) and the Support rows show.
+   */
+  connected: boolean;
   hasSharing: boolean;
   /** sharingEnabled && sharingConfirmed */
   sharingOn: boolean;
@@ -62,24 +68,30 @@ export type RowId =
   | "support.heading"
   | "debugLog";
 
+/** Rows that need a stored token; without one only connection + support show. */
+const whenConnected =
+  (show: (c: RowContext) => boolean = () => true) =>
+  (c: RowContext): boolean =>
+    c.connected && show(c);
+
 /** Rows in page order, with the condition under which each is drawn. */
 export const ROW_PLAN: ReadonlyArray<readonly [RowId, (c: RowContext) => boolean]> = [
   ["connection", () => true],
-  ["autoSync", () => true],
-  ["paused", () => true],
-  ["resetLink", () => true],
-  ["trustLocal", () => true],
-  ["repairMarker", () => true],
-  ["sharing.heading", (c) => c.hasSharing],
-  ["sharing.encryption", (c) => c.hasSharing && c.shareBlockedByEncryption],
-  ["sharing.enable", (c) => c.hasSharing],
-  ["sharing.scopeMissing", (c) => c.hasSharing && c.sharingScopeBlocked],
-  ["sharing.markerLost", (c) => c.hasSharing && c.sharingOn && c.sharingMarkerLost],
-  ["sharing.paused", (c) => c.hasSharing && c.sharingOn && c.sharingPaused],
-  ["sharing.triggerKey", (c) => c.hasSharing && c.sharingOn],
-  ["sharing.pending", (c) => c.hasSharing && c.sharingOn && c.hasPendingBatches],
-  ["sharing.list", (c) => c.hasSharing && c.sharingOn],
-  ["sharing.revokeAll", (c) => c.hasSharing && c.sharingOn],
+  ["autoSync", whenConnected()],
+  ["paused", whenConnected()],
+  ["resetLink", whenConnected()],
+  ["trustLocal", whenConnected()],
+  ["repairMarker", whenConnected()],
+  ["sharing.heading", whenConnected((c) => c.hasSharing)],
+  ["sharing.encryption", whenConnected((c) => c.hasSharing && c.shareBlockedByEncryption)],
+  ["sharing.enable", whenConnected((c) => c.hasSharing)],
+  ["sharing.scopeMissing", whenConnected((c) => c.hasSharing && c.sharingScopeBlocked)],
+  ["sharing.markerLost", whenConnected((c) => c.hasSharing && c.sharingOn && c.sharingMarkerLost)],
+  ["sharing.paused", whenConnected((c) => c.hasSharing && c.sharingOn && c.sharingPaused)],
+  ["sharing.triggerKey", whenConnected((c) => c.hasSharing && c.sharingOn)],
+  ["sharing.pending", whenConnected((c) => c.hasSharing && c.sharingOn && c.hasPendingBatches)],
+  ["sharing.list", whenConnected((c) => c.hasSharing && c.sharingOn)],
+  ["sharing.revokeAll", whenConnected((c) => c.hasSharing && c.sharingOn)],
   ["support.heading", () => true],
   ["debugLog", () => true],
 ];

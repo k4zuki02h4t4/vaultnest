@@ -29,7 +29,7 @@ import {
   type BaseStoreData,
 } from "../src/state/store";
 import { passthroughTransform } from "../src/transform/transform";
-import { FakeDataAdapter, fakeApp } from "./fake-adapter";
+import { FakeDataAdapter, fakeApp, testTimers } from "./fake-adapter";
 
 const logger = new Logger(() => false);
 
@@ -639,6 +639,7 @@ describe("A-4: SyncService stamps the account id into the base", () => {
     const local = new ObsidianLocalAdapter(fakeApp(adapter));
     const statuses: SyncStatus[] = [];
     const service = new SyncService({
+    timers: testTimers,
       provider,
       local,
       baseStore,
@@ -729,6 +730,7 @@ function buildServiceFor(
   const local = new ObsidianLocalAdapter(fakeApp(adapter));
   local.caseInsensitiveFolders = provider.capabilities.caseInsensitivePaths;
   const service = new SyncService({
+    timers: testTimers,
     provider,
     local,
     baseStore,

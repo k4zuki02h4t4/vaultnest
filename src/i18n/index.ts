@@ -32,7 +32,21 @@ const en = {
     "Vault Nest: sync is waiting for '{name}', which is being edited somewhere that cannot be saved automatically (for example, inside a canvas). Finish editing there to let sync continue.",
   "notice.deferredSaveFailed":
     "Vault Nest: sync is waiting for '{name}', which the open editor could not save.",
-  "modal.massDeletion.title": "This sync deletes many files",
+  "modal.massDeletion.title": "This sync needs your confirmation",
+  "modal.massDeletion.intro":
+    "Vault Nest did not see these changes happen in this vault. They come from the other side, or from a scan that may be incomplete. Deletions you made in this vault yourself are not counted here, but they go ahead too if you continue.",
+  "modal.massDeletion.local":
+    "{count} files in this vault would be deleted because they are gone from Dropbox. Each one is moved to the trash after a copy is saved in Vault Nest's version folder (kept for up to 30 days). If a copy cannot be saved, that file is left in place.",
+  "modal.massDeletion.remote":
+    "{count} files in Dropbox would be deleted because they look missing in this vault.",
+  "modal.massDeletion.witnessed":
+    "{count} more files in Dropbox would be deleted because you deleted them in this vault. These are not counted above.",
+  "modal.massDeletion.emptiedLocal":
+    "{count} files that had content are now empty in this vault. Their copies in Dropbox would be overwritten with the empty content.",
+  "modal.massDeletion.emptiedRemote":
+    "{count} files that had content are now empty in Dropbox. Their copies in this vault would be overwritten with the empty content.",
+  "modal.massDeletion.footer":
+    "If you did not expect this, choose Cancel. Nothing is changed.",
   "modal.cancel": "Cancel",
   "modal.continue": "Continue",
   "settings.resetLink": "Reset the link to the Dropbox folder",
@@ -172,7 +186,7 @@ const ja: Record<MessageKey, string> = {
   "settings.debugLog": "デバッグログ",
   "settings.debugLog.desc":
     "詳細なデバッグログを書き出します。ログはこの端末だけに保存され、アカウントの認証情報は含まれません。",
-  "settings.connection": "Dropbox 接続",
+  "settings.connection": "Dropbox に接続",
   "settings.connect": "接続",
   "settings.disconnect": "接続を解除",
   "settings.autoSync": "自動同期",
@@ -199,7 +213,21 @@ const ja: Record<MessageKey, string> = {
     "Vault Nest: 同期は「{name}」を待っています。このファイルは自動保存できない場所（キャンバスの中など）で編集中です。そこでの編集を終えると同期が再開します。",
   "notice.deferredSaveFailed":
     "Vault Nest: 同期は「{name}」を待っています。開いているエディタがこのファイルを保存できませんでした。",
-  "modal.massDeletion.title": "この同期で多数のファイルが削除されます",
+  "modal.massDeletion.title": "この同期には確認が必要です",
+  "modal.massDeletion.intro":
+    "次の変更は、この vault で行われたところを Vault Nest は見ていません。反対側から来た変更か、不完全かもしれないスキャンの結果です。この vault であなた自身が行った削除は、ここでは数えませんが、続行すればそのまま実行されます。",
+  "modal.massDeletion.local":
+    "Dropbox から無くなったため、この vault の {count} 個のファイルが削除されます。削除する前に、1つずつコピーを Vault Nest のバージョン用フォルダに保存し（最長30日間残ります）、そのあとゴミ箱に移します。コピーを保存できなかったファイルは、そのまま残ります。",
+  "modal.massDeletion.remote":
+    "この vault で見つからないため、Dropbox の {count} 個のファイルが削除されます。",
+  "modal.massDeletion.witnessed":
+    "この vault であなたが削除したため、Dropbox の {count} 個のファイルも削除されます。これらは上の数には含まれません。",
+  "modal.massDeletion.emptiedLocal":
+    "中身があった {count} 個のファイルが、この vault で空になっています。Dropbox 側のファイルが、空の内容で上書きされます。",
+  "modal.massDeletion.emptiedRemote":
+    "中身があった {count} 個のファイルが、Dropbox で空になっています。この vault 側のファイルが、空の内容で上書きされます。",
+  "modal.massDeletion.footer":
+    "心当たりがなければ、キャンセルを選んでください。何も変更されません。",
   "modal.cancel": "キャンセル",
   "modal.continue": "続行",
   "settings.resetLink": "Dropbox フォルダとのリンクをリセット",
@@ -276,7 +304,7 @@ const ja: Record<MessageKey, string> = {
   "modal.sharing.enable.body":
     "• リンクを知っている人は誰でもノートを読めます。リンクを取り消しても、すでに読まれたり保存されたりした内容は取り戻せません。\n• 同期のたびに、コメント（%% … %%）やプロパティを含む最新の内容が公開されます。\n• Dropbox でリンクを削除すると、そのノートの「{key}」は false になり、sharelink は削除されます。\n• sharelink のないノートのファイルに Dropbox でリンクを作ると、Vault Nest がそのリンクを取り込み、「{key}」を true にして sharelink を書き込みます。共有をやめるには、「{key}」を false にして sharelink は残してください（リンクが取り消されます）。または Dropbox でリンクを削除してください。\n• Obsidian Publish などのツールで同じプロパティ名を使っている場合は、別の名前にしてください。リンクが削除されるとプロパティが false になり、そのサイトからもノートが取り下げられます。Dropbox で作ったリンクを取り込むと true になり、そのサイトにもノートが公開されます。",
   "modal.sharing.reauth.body":
-    "1回だけの再接続です。今の Dropbox の接続は、共有権限を接続の手順に含める前に作られたため、もう一度接続する必要があります。このあとブラウザが開きます。最初に接続したのと同じ Dropbox アカウントでサインインし、Dropbox が求める権限をすべて許可してください。これ以降、共有をオンにするときに、追加のサインインは要りません。",
+    "1回だけの再接続です。今の接続は、共有権限なしで作られました。もう一度接続してください。このあとブラウザが開きます。最初に接続したのと同じ Dropbox アカウントでサインインし、Dropbox が求める権限をすべて許可してください。これ以降、共有をオンにしても、追加のサインインは要りません。",
   "modal.sharing.preview.title": "この端末で初めての共有実行",
   "modal.sharing.preview.body":
     "初回の実行では、{create} 件の新しいリンクを作成し、{adopt} 件の既存のリンクをそのまま引き継ぎ、Vault Nest が把握していない Dropbox の共有リンク {adoptPublish} 件を取り込んでそのノートの「{key}」を true にし、{revoke} 件のリンクを取り消し、{unpublish} 件のノートの「{key}」を false にし、{remove} 件のノートから sharelink を削除します。",
@@ -310,7 +338,7 @@ const ja: Record<MessageKey, string> = {
   "notice.sharing.connectFirst":
     "Vault Nest: Dropbox に接続されていません。先に設定で Dropbox に接続してから、共有をオンにしてください。",
   "notice.sharing.accountUnknown":
-    "Vault Nest: この接続には保存されたアカウント ID が無く、安全に更新できません。設定で Dropbox の接続を1回解除し、同じアカウントでもう一度接続してください。そのあとは、共有をオンにするときに追加のサインインは要りません。",
+    "Vault Nest: この接続には保存されたアカウント ID が無く、安全に更新できません。設定で Dropbox の接続を1回解除し、同じアカウントでもう一度接続してください。そのあとは、共有をオンにしても、追加のサインインは要りません。",
   "notice.sharing.scopeNotGranted":
     "Vault Nest: Dropbox から共有権限が許可されなかったため、共有はオフのままです。共有の設定からやり直し、Dropbox が求める権限をすべて許可してください。",
   "notice.sharing.enabled": "Vault Nest: ノート共有をオンにしました。",

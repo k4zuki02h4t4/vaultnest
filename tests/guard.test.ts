@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { assessSituation, checkMassDeletion } from "../src/engine/guard";
+import {
+  assessSituation,
+  checkMassDeletion,
+  DEFAULT_MASS_DELETION_THRESHOLDS,
+} from "../src/engine/guard";
 import type { Operation } from "../src/engine/types";
 
 describe("assessSituation", () => {
@@ -79,5 +83,72 @@ describe("checkMassDeletion", () => {
   it("directions are judged independently", () => {
     const r = checkMassDeletion(del("delete-local", 1), { localTotal: 5, remoteTotal: 100 });
     expect(r.requiresConfirmation).toBe(true);
+  });
+});
+
+describe("checkMassDeletion: witnessed vs unwitnessed", () => {
+  const del = (type: "delete-local" | "delete-remote", n: number, from = 0): Operation[] =>
+    Array.from({ length: n }, (_, i) => ({ type, path: `f${from + i}.md` }));
+  const paths = (n: number, from = 0): Set<string> =>
+    new Set(Array.from({ length: n }, (_, i) => `f${from + i}.md`));
+
+  it("a witnessed single deletion in a 9-file vault needs no confirmation", () => {
+    const r = checkMassDeletion(del("delete-remote", 1), { localTotal: 8, remoteTotal: 9 }, undefined, paths(1));
+    expect(r.requiresConfirmation).toBe(false);
+    expect(r.witnessedDeleteRemoteCount).toBe(1);
+    expect(r.deleteRemoteCount).toBe(0);
+  });
+
+  it("the same single deletion UNWITNESSED still trips the ratio rule", () => {
+    const r = checkMassDeletion(del("delete-remote", 1), { localTotal: 8, remoteTotal: 9 });
+    expect(r.requiresConfirmation).toBe(true);
+    expect(r.deleteRemoteFlagged).toBe(true);
+    expect(r.deleteRemoteCount).toBe(1);
+  });
+
+  it("unwitnessed remote deletions trip count (>20) and ratio (>10%), per side", () => {
+    expect(
+      checkMassDeletion(del("delete-remote", 21), { localTotal: 500, remoteTotal: 500 }).deleteRemoteFlagged,
+    ).toBe(true);
+    expect(
+      checkMassDeletion(del("delete-remote", 20), { localTotal: 500, remoteTotal: 500 }).requiresConfirmation,
+    ).toBe(false);
+    expect(
+      checkMassDeletion(del("delete-remote", 11), { localTotal: 100, remoteTotal: 100 }).requiresConfirmation,
+    ).toBe(true);
+    expect(
+      checkMassDeletion(del("delete-remote", 10), { localTotal: 100, remoteTotal: 100 }).requiresConfirmation,
+    ).toBe(false);
+  });
+
+  it("only the unwitnessed subset is measured: 30 witnessed + 5 unwitnessed of 500 passes", () => {
+    const ops = del("delete-remote", 35);
+    const r = checkMassDeletion(ops, { localTotal: 465, remoteTotal: 500 }, undefined, paths(30));
+    expect(r.requiresConfirmation).toBe(false);
+    expect(r.deleteRemoteCount).toBe(5);
+    expect(r.witnessedDeleteRemoteCount).toBe(30);
+  });
+
+  it("21 unwitnessed among many witnessed still trips", () => {
+    const ops = del("delete-remote", 60);
+    const r = checkMassDeletion(ops, { localTotal: 440, remoteTotal: 500 }, undefined, paths(39));
+    expect(r.deleteRemoteCount).toBe(21);
+    expect(r.requiresConfirmation).toBe(true);
+  });
+
+  it("delete-local ops are unwitnessed by definition, even if their path is in the witness set", () => {
+    const r = checkMassDeletion(del("delete-local", 1), { localTotal: 9, remoteTotal: 8 }, undefined, paths(1));
+    expect(r.requiresConfirmation).toBe(true);
+    expect(r.deleteLocalCount).toBe(1);
+    expect(r.deleteLocalFlagged).toBe(true);
+  });
+
+  it("an unwitnessed single delete-local in a small vault trips the ratio rule", () => {
+    const r = checkMassDeletion(del("delete-local", 1), { localTotal: 9, remoteTotal: 8 });
+    expect(r.requiresConfirmation).toBe(true);
+  });
+
+  it("thresholds keep their values (count 20, ratio 0.1)", () => {
+    expect(DEFAULT_MASS_DELETION_THRESHOLDS).toEqual({ count: 20, ratio: 0.1 });
   });
 });

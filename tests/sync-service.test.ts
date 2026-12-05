@@ -12,7 +12,7 @@ import { Logger } from "../src/log/log";
 import { MemoryProvider } from "../src/providers/memory";
 import type { LayoutOutcome } from "../src/providers/provider";
 import { MemoryBaseStore } from "../src/state/store";
-import { FakeDataAdapter, fakeApp } from "./fake-adapter";
+import { FakeDataAdapter, fakeApp, testTimers } from "./fake-adapter";
 
 interface Harness {
   service: SyncService;
@@ -69,6 +69,7 @@ function buildService(
   const local = new ObsidianLocalAdapter(fakeApp(parts.adapter));
   local.caseInsensitiveFolders = parts.provider.capabilities.caseInsensitivePaths;
   const service = new SyncService({
+    timers: testTimers,
     provider: parts.provider,
     local,
     baseStore: parts.baseStore,

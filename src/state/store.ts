@@ -34,6 +34,14 @@ export interface BaseStoreData {
 
 export interface BaseStore {
   load(): Promise<BaseStoreData | null>;
+  /**
+   * Optional read of the entry paths only. It must not change what a
+   * later save() diffs against, which load() may (IndexedDbBaseStore
+   * snapshots the entries it loads). Resolves null when there is no base
+   * or it cannot be read. Used to answer "is this path known?" without
+   * disturbing the working copy of a run.
+   */
+  loadKeys?(): Promise<ReadonlySet<string> | null>;
   save(data: BaseStoreData): Promise<void>;
   clear(): Promise<void>;
 }
@@ -102,6 +110,10 @@ export class MemoryBaseStore implements BaseStore {
     // prototype-free entries record the engine relies on (audit A-8).
     copy.entries = prototypeFreeEntries(copy.entries);
     return copy;
+  }
+
+  async loadKeys(): Promise<ReadonlySet<string> | null> {
+    return this.data ? new Set(Object.keys(this.data.entries)) : null;
   }
 
   async save(data: BaseStoreData): Promise<void> {
