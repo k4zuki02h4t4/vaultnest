@@ -6,9 +6,6 @@
 
 import type { BusyKind } from "./busy-state";
 
-/** CSS class of a control that shows its operation running; styles.css draws the spinner. */
-export const BUSY_CONTROL_CLASS = "vaultnest-busy-control";
-
 /** Settings controls that can show their own loading state. */
 export type BusyControlId =
   | "connection"

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BUSY_KINDS, type BusyKind } from "../src/app/busy-state";
 import {
@@ -59,6 +61,17 @@ describe("kind to control mapping", () => {
 
   it("picks this control's kind among several running", () => {
     expect(loadingKindFor("sharing.list", ["sharing-resume", "list-shares"])).toBe("list-shares");
+  });
+
+  it("sharing.enable keeps the plain name and sets the live nameEl when busy", () => {
+    const src = readFileSync(resolve(__dirname, "..", "src", "main.ts"), "utf8");
+    const start = src.indexOf('"sharing.enable": {');
+    expect(start).toBeGreaterThan(-1);
+    const end = src.indexOf('"sharing.scopeMissing": {', start);
+    expect(end).toBeGreaterThan(start);
+    const region = src.slice(start, end);
+    expect(region).toContain('name: t(locale, "settings.sharing.enable")');
+    expect(region).toMatch(/nameEl\.textContent = t\(locale, busyLabelKey\(/);
   });
 
   it("the reauth button has no loading kinds of its own", () => {

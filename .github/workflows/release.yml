@@ -1,7 +1,7 @@
 name: Release
 
 # Push a version tag (e.g. 0.1.0 or v0.1.0) to build the plugin and
-# publish a GitHub release with main.js, manifest.json and styles.css
+# publish a GitHub release with main.js and manifest.json
 # attached — the only assets Obsidian downloads. The assets are attested so
 # users can verify they were built from this repository.
 on:
@@ -85,7 +85,6 @@ jobs:
           subject-path: |
             main.js
             manifest.json
-            styles.css
 
       - name: Create or update the GitHub release
         env:
@@ -111,7 +110,7 @@ jobs:
             # draft state, and a draft is invisible to the community
             # directory and to Obsidian's updater.
             gh release upload "$GITHUB_REF_NAME" \
-              main.js manifest.json styles.css --clobber
+              main.js manifest.json --clobber
             if [ -f "$notes_file" ]; then
               gh release edit "$GITHUB_REF_NAME" --title "Vault Nest $VERSION" \
                 --draft=false \
@@ -126,14 +125,12 @@ jobs:
               --notes-file "$notes_file" \
               $prerelease \
               main.js \
-              manifest.json \
-              styles.css
+              manifest.json
           else
             gh release create "$GITHUB_REF_NAME" \
               --title "Vault Nest $VERSION" \
               --generate-notes \
               $prerelease \
               main.js \
-              manifest.json \
-              styles.css
+              manifest.json
           fi

@@ -38,7 +38,6 @@ import { SettingsRefreshGate, computeSettingsSnapshot } from "./app/settings-ref
 import { makeGuardedAction } from "./app/guarded-action";
 import { BusyTracker, busyLabelKey, holdAfterRun, type BusyKind } from "./app/busy-state";
 import {
-  BUSY_CONTROL_CLASS,
   isBoolControlKey,
   loadingKindFor,
   type BusyControlId,
@@ -1603,11 +1602,11 @@ class VaultNestSettingTab extends PluginSettingTab {
     // usable while only a background hold runs: they are the way out when
     // a follow-up run went wrong. Only a foreground operation blocks them.
     const stopBusy = plugin.busy.isForegroundBusy();
-    // Running kind of the sharing enable toggle (its name swaps to the busy
-    // label while it runs, like a button's text in applyLoading).
+    // Running kind of the sharing enable toggle (its render callback puts
+    // the busy label on the live name element).
     const sharingEnableKind = loadingKindFor("sharing.enable", busyKinds);
-    // The control that started an operation shows it: busy label, spinner
-    // class and aria-busy. It never touches the disabled state: that stays
+    // The control that started an operation shows it: busy label and
+    // aria-busy. It never touches the disabled state: that stays
     // whatever the button's own busy / stopBusy expression produced, so a
     // stop-type control stays clickable during a background hold. Returns
     // the button.
@@ -1615,7 +1614,6 @@ class VaultNestSettingTab extends PluginSettingTab {
       const kind = loadingKindFor(control, busyKinds);
       if (kind) {
         b.setButtonText(t(locale, busyLabelKey(kind)));
-        b.buttonEl.addClass(BUSY_CONTROL_CLASS);
         b.buttonEl.setAttribute("aria-busy", "true");
       }
       return b;
@@ -1781,9 +1779,7 @@ class VaultNestSettingTab extends PluginSettingTab {
         name: t(locale, "settings.sharing.encryption"),
       },
       "sharing.enable": {
-        name: sharingEnableKind
-          ? t(locale, busyLabelKey(sharingEnableKind))
-          : t(locale, "settings.sharing.enable"),
+        name: t(locale, "settings.sharing.enable"),
         desc: tf(locale, "settings.sharing.enable.desc", { key: plugin.currentTriggerKey() }),
         render: (setting) => {
           setting.addToggle((toggle) => {
@@ -1792,13 +1788,14 @@ class VaultNestSettingTab extends PluginSettingTab {
             if ((on() ? stopBusy : busy) || plugin.syncService?.shareBlockedByEncryption()) {
               toggle.setDisabled(true);
             }
-            // Its own operation shows as loading: the row name carries the
-            // busy label (set on the definition) and the toggle is marked
-            // aria-busy. There is deliberately no ring on the toggle, because
-            // the knob covers the whole track while the operation runs. The
+            // Its own operation shows as loading: the live name element
+            // gets the busy label (the toggle analogue of setButtonText)
+            // and the toggle is marked aria-busy. The page rebuilds when
+            // the operation ends, which restores the plain label. The
             // disabled state stays as above, so turning sharing off remains
             // possible during a sharing-enable hold.
             if (sharingEnableKind) {
+              setting.nameEl.textContent = t(locale, busyLabelKey(sharingEnableKind));
               toggle.toggleEl.setAttribute("aria-busy", "true");
             }
             toggle.onChange((value) => {

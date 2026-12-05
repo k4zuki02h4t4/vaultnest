@@ -9,7 +9,7 @@
  * on single newlines. A trailing "\r" is stripped per line; whitespace-only
  * lines are dropped and paragraphs left empty are discarded. Line text is
  * otherwise kept exactly, including leading spaces (the preview lists rely
- * on them; renderModalBody preserves them visually via pre-wrap). The
+ * on them, though HTML collapses them when rendered). The
  * [[body]] fallback (the original string) applies only when the body is
  * empty or all whitespace.
  */
@@ -30,10 +30,7 @@ export function bodyParagraphs(body: string): string[][] {
 /** Render a body as one <p> per paragraph, with <br> between its lines. */
 export function renderModalBody(contentEl: HTMLElement, body: string): void {
   for (const lines of bodyParagraphs(body)) {
-    // The class lives in the shipped styles.css: the Obsidian lint rules
-    // require CSS classes for static styles (no direct style assignment, no
-    // static setCssProps). It keeps authored leading spaces visible.
-    const p = contentEl.createEl("p", { cls: "vaultnest-modal-body" });
+    const p = contentEl.createEl("p");
     lines.forEach((line, i) => {
       if (i > 0) p.createEl("br");
       p.appendText(line);
