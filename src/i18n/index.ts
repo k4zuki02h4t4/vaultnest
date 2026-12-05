@@ -49,10 +49,10 @@ const en = {
     "If you did not expect this, choose Cancel. Nothing is changed.",
   "modal.cancel": "Cancel",
   "modal.continue": "Continue",
-  "settings.resetLink": "Reset the link to the Dropbox folder",
+  "settings.resetLink": "Repair sync with Dropbox",
   "settings.resetLink.desc":
-    "For when sync stays stopped: forgets what this device knows about past syncs and links again from scratch. Nothing is deleted; the next sync only merges and copies.",
-  "settings.resetLink.button": "Reset link",
+    "Use this when sync has stopped and won't move. It erases this device's sync information and syncs again from scratch. No files are deleted; the next sync merges and copies.",
+  "settings.resetLink.button": "Repair sync",
   "settings.trustLocal": "Trust this device's files",
   "settings.trustLocal.desc":
     "For when you really did delete many files on this device: treats the current local files as the truth, so the deletions are applied to other devices too. The mass-deletion confirmation still applies.",
@@ -244,10 +244,10 @@ const ja: Record<MessageKey, string> = {
     "心当たりがなければ、キャンセルを選んでください。何も変更されません。",
   "modal.cancel": "キャンセル",
   "modal.continue": "続行",
-  "settings.resetLink": "Dropbox フォルダとのリンクをリセット",
+  "settings.resetLink": "Dropbox との同期を修復",
   "settings.resetLink.desc":
-    "同期が止まったまま動かないときに使います。この端末が覚えている過去の同期の情報を消去し、最初からリンクし直します。ファイルは何も削除されず、次回の同期では統合とコピーだけが行われます。",
-  "settings.resetLink.button": "リンクをリセット",
+    "同期が止まったまま動かないときに使います。この端末の同期情報を消去し、いちから同期し直します。ファイルは何も削除されず、次回の同期では統合とコピーが行われます。",
+  "settings.resetLink.button": "同期を修復",
   "settings.trustLocal": "この端末のファイルを信頼する",
   "settings.trustLocal.desc":
     "この端末上で実際に多数のファイルを削除した場合に使用します。現在のローカルファイルを正として扱い、削除内容をほかのデバイスにも反映します。多数のファイルを削除する際の確認は引き続き表示されます。",
