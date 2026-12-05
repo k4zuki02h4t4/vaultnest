@@ -8,20 +8,20 @@
   white-space: pre-wrap;
 }
 
-/* Loading state of the control that started an operation: a small ring
-   spinner drawn on the control (a button, or the toggle's container). It is
-   absolutely positioned, so the control's layout does not shift. */
+/* Loading state of the button that started an operation: a small ring
+   spinner drawn on the button. It is absolutely positioned, so the button's
+   layout does not shift. */
 .vaultnest-busy-control {
   position: relative;
   /* Keep the ring clear of the (long) busy label text. */
   padding-inline-end: calc(var(--icon-xs) + var(--size-4-4));
 }
 
-/* The toggle container is also a .vaultnest-busy-control; it is excluded from
-   the button ring (::after) because Obsidian draws the toggle knob with
-   .checkbox-container::after, which must stay untouched. */
-.vaultnest-busy-control:not(.checkbox-container)::after,
-.checkbox-container.vaultnest-busy-control::before {
+/* The toggle has deliberately no ring: its knob traverses the whole track
+   while an operation runs, so a ring there would be hidden. The row's name
+   swap is its loading signal. The toggle container is excluded here anyway
+   because Obsidian draws the knob with .checkbox-container::after. */
+.vaultnest-busy-control:not(.checkbox-container)::after {
   content: "";
   position: absolute;
   top: 50%;
@@ -37,20 +37,8 @@
   pointer-events: none;
 }
 
-/* The toggle is narrow: put the ring beside it instead of on top of it. It
-   uses ::before because the knob is ::after (see above). No label to clear. */
-.checkbox-container.vaultnest-busy-control {
-  padding-inline-end: 0;
-}
-
-.checkbox-container.vaultnest-busy-control::before {
-  right: auto;
-  left: calc(-1 * var(--icon-xs) - var(--size-4-2));
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .vaultnest-busy-control:not(.checkbox-container)::after,
-  .checkbox-container.vaultnest-busy-control::before {
+  .vaultnest-busy-control:not(.checkbox-container)::after {
     animation: none;
   }
 }

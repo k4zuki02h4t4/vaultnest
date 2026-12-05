@@ -35,7 +35,6 @@ describe("busy control stylesheet", () => {
   it("is positioned absolutely on the control so layout does not shift", () => {
     expect(ruleBody(`.${BUSY_CONTROL_CLASS}`) ?? "").toMatch(/position:\s*relative/);
     expect(ruleBody(BUTTON_RING) ?? "").toMatch(/position:\s*absolute/);
-    expect(ruleBody(TOGGLE_RING) ?? "").toMatch(/position:\s*absolute/);
   });
 
   it("uses Obsidian theme variables, not fixed colors", () => {
@@ -44,13 +43,21 @@ describe("busy control stylesheet", () => {
     expect(body).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(/i);
   });
 
-  it("places the toggle ring beside the container, on ::before", () => {
-    // A shared base rule supplies the common declarations; a later override rule moves the ring left.
-    const bodies = ruleBodies(TOGGLE_RING);
-    expect(bodies.length).toBeGreaterThan(0);
-    expect(bodies.some((b) => /position:\s*absolute/.test(b))).toBe(true);
-    expect(bodies.some((b) => /right:\s*auto/.test(b))).toBe(true);
-    expect(bodies.some((b) => /left:\s*calc\(/.test(b))).toBe(true);
+  it("draws no ring on the toggle (the knob covers the whole track)", () => {
+    expect(ruleBodies(TOGGLE_RING)).toEqual([]);
+    expect(css).not.toMatch(/\.checkbox-container\.vaultnest-busy-control::before/);
+    expect(css).not.toContain("calc(-1 *");
+  });
+
+  it("swaps the sharing.enable row name to the busy label while it runs", () => {
+    const main = readFileSync(resolve(__dirname, "..", "src", "main.ts"), "utf8");
+    const start = main.indexOf('"sharing.enable": {');
+    expect(start).toBeGreaterThan(-1);
+    const end = main.indexOf("desc:", start);
+    expect(end).toBeGreaterThan(start);
+    const region = main.slice(start, end);
+    expect(region).toContain("busyLabelKey(");
+    expect(region).toContain('"settings.sharing.enable"');
   });
 
   it("never styles ::after of the toggle container (Obsidian draws the knob there)", () => {
@@ -67,7 +74,6 @@ describe("busy control stylesheet", () => {
   it("stops the spin under prefers-reduced-motion", () => {
     const media = /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?\})\s*\}/.exec(css)?.[1] ?? "";
     expect(media).toContain(BUTTON_RING);
-    expect(media).toContain(TOGGLE_RING);
     expect(media).toMatch(/animation:\s*none/);
   });
 

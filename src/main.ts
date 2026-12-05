@@ -1603,6 +1603,9 @@ class VaultNestSettingTab extends PluginSettingTab {
     // usable while only a background hold runs: they are the way out when
     // a follow-up run went wrong. Only a foreground operation blocks them.
     const stopBusy = plugin.busy.isForegroundBusy();
+    // Running kind of the sharing enable toggle (its name swaps to the busy
+    // label while it runs, like a button's text in applyLoading).
+    const sharingEnableKind = loadingKindFor("sharing.enable", busyKinds);
     // The control that started an operation shows it: busy label, spinner
     // class and aria-busy. It never touches the disabled state: that stays
     // whatever the button's own busy / stopBusy expression produced, so a
@@ -1778,7 +1781,9 @@ class VaultNestSettingTab extends PluginSettingTab {
         name: t(locale, "settings.sharing.encryption"),
       },
       "sharing.enable": {
-        name: t(locale, "settings.sharing.enable"),
+        name: sharingEnableKind
+          ? t(locale, busyLabelKey(sharingEnableKind))
+          : t(locale, "settings.sharing.enable"),
         desc: tf(locale, "settings.sharing.enable.desc", { key: plugin.currentTriggerKey() }),
         render: (setting) => {
           setting.addToggle((toggle) => {
@@ -1787,11 +1792,13 @@ class VaultNestSettingTab extends PluginSettingTab {
             if ((on() ? stopBusy : busy) || plugin.syncService?.shareBlockedByEncryption()) {
               toggle.setDisabled(true);
             }
-            // Its own operation shows as loading (spinner, aria-busy). The
+            // Its own operation shows as loading: the row name carries the
+            // busy label (set on the definition) and the toggle is marked
+            // aria-busy. There is deliberately no ring on the toggle, because
+            // the knob covers the whole track while the operation runs. The
             // disabled state stays as above, so turning sharing off remains
             // possible during a sharing-enable hold.
-            if (loadingKindFor("sharing.enable", busyKinds)) {
-              toggle.toggleEl.addClass(BUSY_CONTROL_CLASS);
+            if (sharingEnableKind) {
               toggle.toggleEl.setAttribute("aria-busy", "true");
             }
             toggle.onChange((value) => {
