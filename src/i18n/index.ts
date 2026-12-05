@@ -59,7 +59,7 @@ const en = {
   "settings.trustLocal.button": "Trust this device",
   "settings.trustLocal.confirm":
     "Files that are missing on this device will be deleted in Dropbox and on other devices after one more confirmation. Files whose content differs become conflict copies, so no edit is overwritten. Continue?",
-  "notice.linkReset": "Vault Nest: link reset. The next sync will re-link safely.",
+  "notice.linkReset": "Vault Nest: sync repaired. The next sync will sync again from scratch.",
   "notice.resolutionRefused":
     "Vault Nest: this action does not fix what stopped the sync. If the Dropbox folder belongs to a different vault, disconnect instead.",
   "notice.resolutionFailed": "Vault Nest: the action failed. Please try again.",
@@ -71,7 +71,7 @@ const en = {
   "settings.busy.sharing-enable": "Turning on note sharing. Checking your notes…",
   "settings.busy.sharing-resume": "Resuming note sharing. Checking your notes…",
   "settings.busy.sharing-disable": "Turning off note sharing…",
-  "settings.busy.reset-link": "Resetting the link to Dropbox…",
+  "settings.busy.reset-link": "Repairing sync…",
   "settings.busy.trust-local": "Applying this device's state…",
   "settings.busy.repair-marker": "Repairing the marker file…",
   "settings.busy.restore-marker": "Restoring the sharing marker…",
@@ -254,7 +254,7 @@ const ja: Record<MessageKey, string> = {
   "settings.trustLocal.button": "この端末を信頼",
   "settings.trustLocal.confirm":
     "この端末にないファイルは、もう一度確認したうえで Dropbox とほかの端末から削除されます。内容が異なるファイルは競合コピーになるため、編集内容が上書きされることはありません。続行しますか？",
-  "notice.linkReset": "Vault Nest: リンクをリセットしました。次回の同期で安全にリンクし直します。",
+  "notice.linkReset": "Vault Nest: 同期を修復しました。次回の同期でいちから同期し直します。",
   "notice.resolutionRefused":
     "Vault Nest: この操作では、同期が止まった原因は解消されません。Dropbox のフォルダが別の vault のものである場合は、代わりに接続を解除してください。",
   "notice.resolutionFailed": "Vault Nest: 操作に失敗しました。もう一度お試しください。",
@@ -266,7 +266,7 @@ const ja: Record<MessageKey, string> = {
   "settings.busy.sharing-enable": "ノートの共有をオンにしています。ノートを確認中です…",
   "settings.busy.sharing-resume": "ノートの共有を再開しています。ノートを確認中です…",
   "settings.busy.sharing-disable": "ノートの共有をオフにしています…",
-  "settings.busy.reset-link": "Dropbox との紐づけをリセットしています…",
+  "settings.busy.reset-link": "同期を修復しています…",
   "settings.busy.trust-local": "この端末の状態を反映しています…",
   "settings.busy.repair-marker": "マーカーファイルを修復しています…",
   "settings.busy.restore-marker": "共有マーカーを復元しています…",
