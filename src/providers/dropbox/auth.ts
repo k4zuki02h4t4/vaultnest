@@ -1,5 +1,5 @@
 import { ProviderError } from "../provider";
-import { headerOf, jsonOf, type HttpFunc } from "./http";
+import { jsonOf, retryAfterMsOf, type HttpFunc } from "./http";
 
 /**
  * Dropbox OAuth2 with PKCE (PLAN.md section 11). No client secret exists:
@@ -79,6 +79,19 @@ export function scopeUpgradeAllowed(previous: TokenSet | null, next: TokenSet): 
   if (!previous) return false;
   if (!previous.accountId || !next.accountId) return false;
   return previous.accountId === next.accountId;
+}
+
+/**
+ * Whether a freshly exchanged token belongs to a different account than
+ * the one the stored base was built against. A response without an
+ * account_id cannot prove it is the same account, so it counts as
+ * foreign (audit run-4 A5; Dropbox always sends one today, so this is
+ * defence). Without a previous token to compare, a known account_id is
+ * not foreign: the rebuild-time base check covers that case.
+ */
+export function tokenResponseIsForeign(previous: TokenSet | null, next: TokenSet): boolean {
+  if (!next.accountId) return true;
+  return Boolean(previous?.accountId && previous.accountId !== next.accountId);
 }
 
 function parseScopes(scope: unknown): string[] | undefined {
@@ -223,6 +236,13 @@ export class DropboxAuth {
       expiresAt: Date.now() + data.expires_in * 1000,
       scopes: parseScopes(data.scope) ?? tokens.scopes,
     };
+    // Compare-and-swap (audit run-4 A6a): the network wait above is
+    // long enough for a disconnect or reconnect to replace the stored
+    // token. Saving then would resurrect or overwrite it; abort instead.
+    const current = await this.store.load();
+    if (!current || current.refreshToken !== tokens.refreshToken) {
+      throw new ProviderError("auth", "Dropbox connection changed during token refresh");
+    }
     await this.store.save(refreshed);
     return refreshed.accessToken;
   }
@@ -300,8 +320,7 @@ export class DropboxAuth {
       body: body.toString(),
     });
     if (res.status === 429) {
-      const retry = Number(headerOf(res, "retry-after") ?? "1");
-      throw new ProviderError("rate-limited", "Dropbox rate limit", retry * 1000);
+      throw new ProviderError("rate-limited", "Dropbox rate limit", retryAfterMsOf(res));
     }
     if (res.status < 200 || res.status >= 300) {
       // Never include the body verbatim: token endpoints can echo secrets.

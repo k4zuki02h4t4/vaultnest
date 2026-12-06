@@ -12,7 +12,7 @@ import {
 } from "../provider";
 import type { DropboxAuth } from "./auth";
 import { DropboxShareLinks } from "./sharing";
-import { headerOf, jsonOf, type HttpFunc, type HttpResponse } from "./http";
+import { headerOf, jsonOf, retryAfterMsOf, type HttpFunc, type HttpResponse } from "./http";
 
 const RPC_BASE = "https://api.dropboxapi.com/2";
 const CONTENT_BASE = "https://content.dropboxapi.com/2";
@@ -101,8 +101,11 @@ export class DropboxProvider implements SyncProvider {
       while (hasMore) {
         current = await this.rpc("files/list_folder/continue", { cursor: current.cursor });
         const parsed = parseEntries(current);
-        allEntries = [...allEntries, ...parsed.entries];
-        allDeleted = [...allDeleted, ...parsed.deleted];
+        // Push, not re-spread: accumulation stays linear (audit
+        // run-4 A6b). A loop, as spreading a page into push() args
+        // has an argument-count limit.
+        for (const e of parsed.entries) allEntries.push(e);
+        for (const d of parsed.deleted) allDeleted.push(d);
         hasMore = current.has_more === true;
       }
       return { entries: allEntries, deleted: allDeleted, cursor: current.cursor, reset: false };
@@ -1292,7 +1295,7 @@ export class DropboxProvider implements SyncProvider {
     let current = page;
     while (current.has_more === true) {
       current = await this.rpc("files/list_folder/continue", { cursor: current.cursor });
-      all = [...all, ...parseEntries(current).entries];
+      for (const e of parseEntries(current).entries) all.push(e);
     }
     return { entries: all, cursor: current.cursor };
   }
@@ -1325,7 +1328,7 @@ export class DropboxProvider implements SyncProvider {
     const token = await this.auth.accessToken();
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
-      "Dropbox-API-Arg": JSON.stringify(arg),
+      "Dropbox-API-Arg": apiArgHeader(arg),
     };
     let payload: ArrayBuffer | undefined;
     if (body) {
@@ -1441,6 +1444,18 @@ function stripRootSegment(display: string): string {
 }
 
 /**
+ * JSON for the Dropbox-API-Arg header. Dropbox requires characters from
+ * 0x7F up to be escaped as \uXXXX there (UTF-16 code units, so a
+ * surrogate pair becomes two escapes); ASCII-only input is unchanged.
+ */
+export function apiArgHeader(arg: unknown): string {
+  return JSON.stringify(arg).replace(
+    /[\u007f-\uffff]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+/**
  * Maps Dropbox HTTP errors onto ProviderError codes. Dropbox puts the
  * machine-readable summary in the JSON body's error_summary field.
  */
@@ -1459,8 +1474,7 @@ export function ensureOk(res: HttpResponse, endpoint: string): void {
     throw new ProviderError("auth", `Dropbox authentication failed (${endpoint})`);
   }
   if (res.status === 429) {
-    const retry = Number(headerOf(res, "retry-after") ?? "1");
-    throw new ProviderError("rate-limited", "Dropbox rate limit", retry * 1000);
+    throw new ProviderError("rate-limited", "Dropbox rate limit", retryAfterMsOf(res));
   }
   let summary: string;
   try {

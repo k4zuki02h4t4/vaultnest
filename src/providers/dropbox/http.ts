@@ -1,3 +1,5 @@
+import { clampRetryMs } from "../provider";
+
 /**
  * Minimal HTTP abstraction so the Dropbox provider can run over Obsidian's
  * requestUrl in the app and over a fake in tests. The provider never uses
@@ -25,6 +27,11 @@ export function jsonOf(res: HttpResponse): unknown {
   } catch {
     return null;
   }
+}
+
+/** Retry-After (delta-seconds form) of a 429, as a clamped delay in ms. */
+export function retryAfterMsOf(res: HttpResponse): number {
+  return clampRetryMs(Number(headerOf(res, "retry-after") ?? "1") * 1000);
 }
 
 export function headerOf(res: HttpResponse, name: string): string | undefined {

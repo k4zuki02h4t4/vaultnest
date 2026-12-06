@@ -1,7 +1,7 @@
 import type { App, DataAdapter } from "obsidian";
 import { sha256Hex } from "../engine/hash";
 import type { LocalAdapter } from "../engine/executor";
-import { isDefaultExcluded, normalizePath, pathKey } from "../engine/paths";
+import { isDefaultExcluded, normalizePath, pathKey, stripTrailingDotSpace } from "../engine/paths";
 import type { PresentFile } from "../engine/types";
 import type { BaseStoreData } from "../state/store";
 
@@ -81,7 +81,14 @@ export class ObsidianLocalAdapter implements LocalAdapter {
 
   /** Paths that never participate in sync, on either side. */
   isExcludedPath(path: string): boolean {
-    const p = normalizePath(path);
+    // Dot/space-stripped spelling too: "isDefaultExcluded" does the
+    // same per segment, and ".obsidian./x" is the config folder on Win32.
+    const p = stripTrailingDotSpace(normalizePath(path));
+    // Kept in both branches: the raw spelling is the only one that sees
+    // a dot-only segment ("a/.../b" strips to "a//b" and loses it), so
+    // the folded check below does not subsume this one.
+    if (isDefaultExcluded(path)) return true;
+    const configDir = this.configDirForms();
     if (this.caseInsensitiveFolders) {
       // Exclusion follows path identity, not spelling: on a
       // case-insensitive provider a remote ".OBSIDIAN/..." IS the
@@ -90,13 +97,23 @@ export class ObsidianLocalAdapter implements LocalAdapter {
       const folded = pathKey(p);
       if (folded === pathKey(MARKER_FILE)) return true;
       if (isDefaultExcluded(folded)) return true;
-      const configKey = pathKey(this.app.vault.configDir);
-      return folded === configKey || folded.startsWith(`${configKey}/`);
+      return folded === configDir.key || folded.startsWith(`${configDir.key}/`);
     }
     if (p === MARKER_FILE) return true;
-    if (isDefaultExcluded(p)) return true;
-    const configDir = normalizePath(this.app.vault.configDir);
-    return p === configDir || p.startsWith(`${configDir}/`);
+    return p === configDir.stripped || p.startsWith(`${configDir.stripped}/`);
+  }
+
+  private configDirCache: { raw: string; stripped: string; key: string } | null = null;
+
+  /** The config folder's stripped and folded spellings, computed once
+   *  per configDir value instead of once per path tested. */
+  private configDirForms(): { stripped: string; key: string } {
+    const raw = this.app.vault.configDir;
+    if (this.configDirCache?.raw !== raw) {
+      const stripped = stripTrailingDotSpace(normalizePath(raw));
+      this.configDirCache = { raw, stripped, key: pathKey(stripped) };
+    }
+    return this.configDirCache;
   }
 
   async read(path: string): Promise<Uint8Array | null> {

@@ -112,12 +112,14 @@ export class DropboxShareLinks implements ShareLinks {
         error?: { shared_link_already_exists?: { metadata?: DropboxLinkMetadata } };
       } | null;
       const meta = body?.error?.shared_link_already_exists?.metadata;
+      const now = new Date();
       const fromError = meta ? this.toShareLink(meta) : null;
-      if (fromError) return fromError;
+      // An expired link in the error is not adopted (audit run-4 A6c):
+      // fall through to the live-link choice below.
+      if (fromError && !isExpired(fromError, now)) return fromError;
       // Same choice as the planner's (SHARE-SPEC 6.3 notes): a live
       // link, public first, then the smallest URL — never just the
       // first one the listing happened to return.
-      const now = new Date();
       const listed = await this.listLinksForFile(path);
       const picked = pickLink(listed.filter((l) => !isExpired(l, now)), null);
       if (picked) return picked;

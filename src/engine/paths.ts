@@ -27,11 +27,48 @@ export function isMarkdownFile(path: string): boolean {
 /** File names that are never synced by default (PLAN.md section 10.4). */
 const DEFAULT_EXCLUDED_NAMES = new Set([".ds_store", "desktop.ini", "thumbs.db"]);
 
+/**
+ * Strips trailing dots and spaces from every segment. Win32 resolves
+ * ".obsidian." and ".trash " to ".obsidian" and ".trash", so exclusion
+ * tests compare these stripped spellings on every host (audit run-4 A3):
+ * a path synced from Linux must not slip into a Windows config folder.
+ */
+export function stripTrailingDotSpace(path: string): string {
+  if (!hasTrailingDotSpaceSegment(path)) return path;
+  return path.split("/").map(trimTrailingDotSpace).join("/");
+}
+
+/**
+ * One segment without its trailing dots and spaces: a backward scan,
+ * no regex. Returns the input itself (no allocation) when there is
+ * nothing to trim.
+ */
+function trimTrailingDotSpace(seg: string): string {
+  let end = seg.length;
+  while (end > 0) {
+    const c = seg.charCodeAt(end - 1);
+    if (c !== 0x2e && c !== 0x20) break;
+    end--;
+  }
+  return end === seg.length ? seg : seg.slice(0, end);
+}
+
+/** True when some "/"-separated segment ends in a dot or a space. */
+function hasTrailingDotSpaceSegment(path: string): boolean {
+  for (let i = 0; i <= path.length; i++) {
+    if (i < path.length && path.charCodeAt(i) !== 0x2f) continue;
+    if (i === 0) continue;
+    const c = path.charCodeAt(i - 1);
+    if (c === 0x2e || c === 0x20) return true;
+  }
+  return false;
+}
+
 export function isDefaultExcluded(path: string): boolean {
   const p = normalizePath(path);
   const segments = p.split("/");
   for (const seg of segments) {
-    if (seg === ".trash") return true;
+    if (trimTrailingDotSpace(seg) === ".trash") return true;
     // Dot segments never participate: no filesystem can contain a
     // real file named "." or "..", so a path carrying one arrived
     // unresolved from outside and must not reach a local write,
@@ -41,7 +78,7 @@ export function isDefaultExcluded(path: string): boolean {
     // to ".." and "." there.
     if (/^[. ]+$/.test(seg) && seg.includes(".")) return true;
   }
-  const name = segments[segments.length - 1] ?? "";
+  const name = trimTrailingDotSpace(segments[segments.length - 1] ?? "");
   return DEFAULT_EXCLUDED_NAMES.has(name.toLowerCase());
 }
 

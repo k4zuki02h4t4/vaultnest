@@ -87,6 +87,21 @@ export function baseNeedsAccountReset(
 }
 
 /**
+ * True only on a real identity change: the base was stamped with an
+ * account and the connection is a different one. A null stored account
+ * (legacy base, or one the first sync after connect has not stamped
+ * yet) is "unknown", not "different", so it must not wipe per-device
+ * state; an unknown current account cannot be compared either.
+ */
+export function accountBoundStateNeedsReset(
+  storedAccountId: string | null | undefined,
+  currentAccountId: string | null | undefined,
+): boolean {
+  if (!storedAccountId || !currentAccountId) return false;
+  return storedAccountId !== currentAccountId;
+}
+
+/**
  * The base to keep after an account switch: entries and cursor are
  * dropped (they describe the old account's folder), but the vault id
  * is KEPT. The vault id is not snapshot data — it is the identity the

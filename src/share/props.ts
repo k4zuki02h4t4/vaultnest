@@ -96,6 +96,9 @@ export function extractFrontmatter(text: string): string | null {
 /** Validation of a trigger key name (SHARE-SPEC 12.1). */
 export function isValidTriggerKey(key: string): boolean {
   if (typeof key !== "string" || key.length === 0 || key.length > 100) return false;
+  // "__proto__" is a prototype write when used as a plain-object key
+  // (audit run-4 A6d).
+  if (key === "__proto__") return false;
   // First branch: whitespace (\s), ':', '#' and DEL (U+007F). Second branch:
   // the C0 controls U+0000..U+001F, named through \p{Cc} (a literal range
   // trips no-control-regex); \p{Cc} also matches C1 (U+0080..U+009F), so the

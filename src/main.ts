@@ -74,9 +74,14 @@ import {
   DropboxAuth,
   SHARING_SCOPES,
   hasScopes,
+  tokenResponseIsForeign,
 } from "./providers/dropbox/auth";
 import { DropboxProvider } from "./providers/dropbox/dropbox";
-import { baseForAccountSwitch, baseNeedsAccountReset } from "./state/store";
+import {
+  accountBoundStateNeedsReset,
+  baseForAccountSwitch,
+  baseNeedsAccountReset,
+} from "./state/store";
 
 /**
  * View types that only ever display a file and hold no editable
@@ -491,11 +496,7 @@ export default class VaultNestPlugin extends Plugin {
       new Notice(t(this.locale, "notice.authFollowUpFailed"), 10_000);
     };
     try {
-      if (
-        previous?.accountId &&
-        tokens.accountId &&
-        previous.accountId !== tokens.accountId
-      ) {
+      if (tokenResponseIsForeign(previous, tokens)) {
         // The remote changed identity: the stored base describes
         // another account's folder. Drop its entries so the first
         // sync re-integrates (deletion-suppressed) instead of
@@ -510,6 +511,13 @@ export default class VaultNestPlugin extends Plugin {
       }
     } catch {
       reportFollowUpFailure("Dropbox connected, but clearing the previous account's base failed");
+    }
+    try {
+      // Own try: a failed base save must not skip this. Confirmations
+      // earned against the old account do not carry over.
+      if (tokenResponseIsForeign(previous, tokens)) await this.resetAccountBoundState();
+    } catch {
+      reportFollowUpFailure("Dropbox connected, but resetting the per-device sharing state failed");
     }
     try {
       if (previous && previous.refreshToken !== tokens.refreshToken) {
@@ -565,6 +573,34 @@ export default class VaultNestPlugin extends Plugin {
     }
   }
 
+  /**
+   * Per-device state earned against one account (audit run-4 A5): the
+   * sharing confirmation, approvals and marker view, and the witnessed
+   * deletions. Cleared on an account switch and on disconnect, so
+   * neither carries over to another account.
+   */
+  private async resetAccountBoundState(): Promise<void> {
+    // Independent steps: the witness log is cleared even if the
+    // settings save throws; the first failure is rethrown afterwards.
+    let failure: Error | null = null;
+    const asError = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)));
+    try {
+      clearSharingDeviceState(this.settings);
+      this.settings.sharingLastSeen = null;
+      this.settings.sharingPendingMarker = null;
+      await this.saveSettings();
+    } catch (err) {
+      failure = asError(err);
+    }
+    try {
+      const witness = this.witness;
+      if (witness) await this.enqueueWitness(() => witness.reset());
+    } catch (err) {
+      failure ??= asError(err);
+    }
+    if (failure !== null) throw failure;
+  }
+
   async disconnect(): Promise<void> {
     // Detach the service before clearing the token, so a sync running
     // right now cannot report an auth failure mid-disconnect.
@@ -576,6 +612,11 @@ export default class VaultNestPlugin extends Plugin {
     }
     const auth = this.makeAuth();
     const revoked = await auth.disconnect();
+    try {
+      await this.resetAccountBoundState();
+    } catch {
+      this.logger.warn("could not reset the per-device sharing state and witness log on disconnect");
+    }
     this.authBroken = false;
     this.tokenPresence.set(false);
     this.setStatus("not-connected");
@@ -987,10 +1028,18 @@ export default class VaultNestPlugin extends Plugin {
   }
 
   /** "Revoke all" (12.3). Returns true when it went through. */
-  async revokeAllShares(): Promise<boolean> {
+  async revokeAllShares(confirmedFor?: SyncService | null): Promise<boolean> {
     const svc = this.service;
     if (!svc) {
       new Notice(t(this.locale, "notice.notConnected"));
+      return false;
+    }
+    // Re-bound at execution time (audit run-4 A6f): the confirmation
+    // was given for one service (one account); if the service was
+    // replaced while the modal was open — an account switch rebuilds
+    // it — the stale answer must not act on the new one.
+    if (confirmedFor !== undefined && confirmedFor !== svc) {
+      new Notice(t(this.locale, "notice.resolutionFailed"), 8000);
       return false;
     }
     const r = await svc.revokeAllShares();
@@ -1073,6 +1122,7 @@ export default class VaultNestPlugin extends Plugin {
    */
   async disconnectWithShareOffer(): Promise<void> {
     if (this.settings.sharingEnabled && this.service?.hasSharing()) {
+      const confirmedFor = this.service;
       const choice = await new Promise<"revoke" | "only" | null>((resolve) => {
         new ChoiceModal(
           this.app,
@@ -1086,7 +1136,7 @@ export default class VaultNestPlugin extends Plugin {
         ).open();
       });
       if (choice === null) return;
-      if (choice === "revoke" && !(await this.revokeAllShares())) return;
+      if (choice === "revoke" && !(await this.revokeAllShares(confirmedFor))) return;
     }
     await this.disconnect();
   }
@@ -1131,6 +1181,15 @@ export default class VaultNestPlugin extends Plugin {
       // vault-mismatch halt still guards the new account's folder
       // (review round 2, N2).
       await baseStore.save(baseForAccountSwitch(storedBase!));
+      // Only a real identity change clears per-device state; a legacy
+      // or not-yet-stamped base (null account) does not.
+      if (accountBoundStateNeedsReset(storedBase!.accountId, accountId)) {
+        try {
+          await this.resetAccountBoundState();
+        } catch {
+          this.logger.warn("could not reset the per-device sharing state and witness log");
+        }
+      }
     }
     const provider = new DropboxProvider(auth, obsidianHttp, folderName);
     const local = new ObsidianLocalAdapter(this.app, this.logger);
@@ -2027,13 +2086,15 @@ class VaultNestSettingTab extends PluginSettingTab {
         render: (setting) => {
           setting.addButton((b) =>
             applyLoading(b.setButtonText(t(locale, "settings.sharing.revokeAll.button")).setDisabled(stopBusy), "sharing.revokeAll").onClick(async () => {
+              // The service the user is confirming for (A6f).
+              const confirmedFor = plugin.syncService;
               const ok = await plugin.ask(
                 t(locale, "settings.sharing.revokeAll"),
                 t(locale, "settings.sharing.revokeAll.confirm"),
               );
               if (!ok) return;
               await guarded(async () => {
-                await plugin.revokeAllShares();
+                await plugin.revokeAllShares(confirmedFor);
               }, "revoke-all");
             }),
           );

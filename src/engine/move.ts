@@ -110,7 +110,7 @@ interface JournalEntry {
   seq: number;
 }
 
-const JOURNAL_LIMIT = 1000;
+export const JOURNAL_LIMIT = 1000;
 
 /**
  * Rename journal (MOVE-SPEC 3.3): "old path -> new path" pairs from
@@ -152,9 +152,31 @@ export class RenameJournal implements MoveHints {
     // A chain that returned to where it started is no rename at all.
     this.entries = this.entries.filter((e) => this.key(e.from) !== this.key(e.to));
     if (!chained) this.entries.push({ from, to, folder: isFolder, seq: this.seq });
-    if (this.entries.length > JOURNAL_LIMIT) {
-      this.entries.splice(0, this.entries.length - JOURNAL_LIMIT);
-    }
+    this.evict();
+  }
+
+  /**
+   * Bound the journal. Oldest file entries go first: one folder hint
+   * stands for every child under it, so losing it (before the children
+   * are processed) costs far more pairings than losing a file hint
+   * (audit run-4 A6e). Folder hints go only when no file entry is left
+   * to drop, so the bound still holds. A dropped hint just means no
+   * pairing: delete + upload, as before.
+   */
+  private evict(): void {
+    let excess = this.entries.length - JOURNAL_LIMIT;
+    if (excess <= 0) return;
+    const kept: JournalEntry[] = [];
+    // The entry just recorded is last. It is never the one dropped, or a
+    // journal full of folder hints would starve every new file rename.
+    const last = this.entries.length - 1;
+    this.entries.forEach((e, i) => {
+      if (excess > 0 && !e.folder && i !== last) excess -= 1;
+      else kept.push(e);
+    });
+    // Still over the bound: no older file hint is left, so drop the oldest
+    // folder hints (the just-recorded entry is at the end and stays).
+    this.entries = excess > 0 ? kept.slice(excess) : kept;
   }
 
   renamedTo(path: string): string | null {

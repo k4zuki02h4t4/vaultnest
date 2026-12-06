@@ -294,6 +294,19 @@ export class DeleteWitnessLog {
   }
 
   /**
+   * Forget every witness (account switch or disconnect, audit run-4
+   * A5): confirmations earned against one account must not carry to the
+   * next. Written through at once; fewer witnesses is the safe direction.
+   */
+  reset(): Promise<void> {
+    return this.serial(async () => {
+      this.entries.clear();
+      this.persist();
+      await this.flush();
+    });
+  }
+
+  /**
    * The usable witnesses for one planning round. Prunes first: stale
    * entries, entries whose file exists locally again (`existsLocally`),
    * and entries whose path left the base (`inBase`).

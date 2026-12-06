@@ -18,6 +18,7 @@ import type { Operation, PlanMode } from "../engine/types";
 import type { Logger } from "../log/log";
 import { mergeMarkdown } from "../merge/merge3";
 import {
+  clampRetryMs,
   ProviderError,
   type ChangeBatch,
   type LayoutOutcome,
@@ -1231,7 +1232,7 @@ export class SyncService {
       this.shareRetryTimer = window.setTimeout(() => {
         this.shareRetryTimer = null;
         this.requestSync("share-retry");
-      }, Math.max(1000, result.retryAfterMs));
+      }, clampRetryMs(result.retryAfterMs));
     } else {
       // Cap overflow: the next run can proceed right away (6.5).
       this.pending = true;

@@ -1,4 +1,4 @@
-import type { BaseEntry, BaseStore, BaseStoreData } from "../state/store";
+import { emptyBase, type BaseEntry, type BaseStore, type BaseStoreData } from "../state/store";
 
 const META_STORE = "meta";
 const ENTRY_STORE = "entries";
@@ -22,6 +22,38 @@ interface BaseMeta {
   /** Account the base was built against (audit A-4); absent in bases
    *  written before account binding existed. */
   accountId?: string | null;
+}
+
+const isStringOrNull = (v: unknown): boolean => v === null || typeof v === "string";
+
+export function isBaseMeta(v: unknown): v is BaseMeta {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const m = v as Record<string, unknown>;
+  return (
+    m.formatVersion === 1 &&
+    isStringOrNull(m.vaultId) &&
+    isStringOrNull(m.cursor) &&
+    (m.accountId === undefined || isStringOrNull(m.accountId))
+  );
+}
+
+/** Realm-safe: a Uint8Array from another JS realm fails `instanceof`. */
+function isUint8Array(v: unknown): boolean {
+  return ArrayBuffer.isView(v) && Object.prototype.toString.call(v) === "[object Uint8Array]";
+}
+
+export function isBaseEntry(v: unknown): v is BaseEntry {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const e = v as Record<string, unknown>;
+  return (
+    typeof e.hash === "string" &&
+    typeof e.size === "number" &&
+    Number.isFinite(e.size) &&
+    (e.rev === undefined || typeof e.rev === "string") &&
+    (e.mtime === undefined || (typeof e.mtime === "number" && Number.isFinite(e.mtime))) &&
+    (e.cachedBody === undefined || isUint8Array(e.cachedBody)) &&
+    (e.encrypted === undefined || typeof e.encrypted === "boolean")
+  );
 }
 
 /**
@@ -57,9 +89,23 @@ export class IndexedDbBaseStore implements BaseStore {
     if (this.useMemory) return this.memoryFallback;
     try {
       const db = await this.open();
-      const meta = await this.get<BaseMeta>(db, META_STORE, META_KEY);
-      if (!meta) return null;
-      const entries = await this.getAllEntries(db);
+      const meta = await this.get<unknown>(db, META_STORE, META_KEY);
+      if (meta === undefined) return null;
+      const { entries, corrupt } = await this.getAllEntries(db);
+      // Shape-checked, not cast (audit run-4 A4): a corrupt record is
+      // wiped so it cannot resurface; the next sync falls back to the
+      // no-deletion initial integration.
+      if (!isBaseMeta(meta)) {
+        await this.clear();
+        return null;
+      }
+      if (corrupt) {
+        // Only the entries are bad: keep the vault id, which the
+        // vault-mismatch halt compares the remote marker against.
+        // Dropping it would make the next sync adopt the remote's id.
+        await this.resetKeepingVaultId(db, meta.vaultId);
+        return { ...emptyBase(), vaultId: meta.vaultId };
+      }
       this.savedEntries = new Map(Object.entries(entries));
       return {
         formatVersion: 1,
@@ -214,7 +260,25 @@ export class IndexedDbBaseStore implements BaseStore {
     });
   }
 
-  private getAllEntries(db: IDBDatabase): Promise<Record<string, BaseEntry>> {
+  /** Empty the entries and re-save the meta with only the vault id. */
+  private async resetKeepingVaultId(db: IDBDatabase, vaultId: string | null): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([META_STORE, ENTRY_STORE], "readwrite");
+      tx.objectStore(ENTRY_STORE).clear();
+      tx.objectStore(META_STORE).put(
+        { formatVersion: 1, vaultId, cursor: null, accountId: null } satisfies BaseMeta,
+        META_KEY,
+      );
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(asError(tx.error, "IndexedDB transaction failed"));
+      tx.onabort = () => reject(asError(tx.error, "IndexedDB transaction aborted"));
+    });
+    this.savedEntries = new Map();
+  }
+
+  private getAllEntries(
+    db: IDBDatabase,
+  ): Promise<{ entries: Record<string, BaseEntry>; corrupt: boolean }> {
     return new Promise((resolve, reject) => {
       const store = db.transaction(ENTRY_STORE, "readonly").objectStore(ENTRY_STORE);
       const keysReq = store.getAllKeys();
@@ -230,10 +294,17 @@ export class IndexedDbBaseStore implements BaseStore {
         // Prototype-free: entry keys are file names, and "__proto__"
         // must be data, not a prototype write (audit A-8).
         const out = Object.create(null) as Record<string, BaseEntry>;
-        ks.forEach((k, i) => {
-          out[k] = vs[i] as BaseEntry;
-        });
-        resolve(out);
+        // Validated in the same pass, without copying the values.
+        let corrupt = false;
+        for (let i = 0; i < ks.length; i++) {
+          const v = vs[i];
+          if (!isBaseEntry(v)) {
+            corrupt = true;
+            break;
+          }
+          out[ks[i]!] = v;
+        }
+        resolve({ entries: out, corrupt });
       };
       keysReq.onsuccess = () => {
         keys = keysReq.result;

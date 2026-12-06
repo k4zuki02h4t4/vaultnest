@@ -68,6 +68,20 @@ export type ProviderErrorCode =
   | "transient"
   | "unknown";
 
+/** Bounds for a server-supplied retry delay (audit run-4 A1). */
+export const MIN_RETRY_MS = 1000;
+export const MAX_RETRY_MS = 3_600_000;
+
+/**
+ * Clamps a retry delay to [1 s, 1 h]. A non-finite value (an HTTP-date
+ * Retry-After parses to NaN, garbage too) falls back to the minimum, so
+ * a timer can never fire at once or overflow setTimeout's 2^31 ms limit.
+ */
+export function clampRetryMs(ms: number): number {
+  if (!Number.isFinite(ms)) return MIN_RETRY_MS;
+  return Math.min(MAX_RETRY_MS, Math.max(MIN_RETRY_MS, ms));
+}
+
 export class ProviderError extends Error {
   constructor(
     readonly code: ProviderErrorCode,
