@@ -103,6 +103,7 @@ describe("settings page definitions", () => {
   it("connected without sharing: connection rows and Support show", () => {
     expect(effective(page(ctx()))).toEqual([
       "connection",
+      "syncStatus",
       "autoSync",
       "paused",
       "resetLink",
@@ -136,6 +137,7 @@ describe("settings page definitions", () => {
     const c = ctx({ hasSharing: true, sharingOn: true, hasPendingBatches: true });
     expect(effective(page(c))).toEqual([
       "connection",
+      "syncStatus",
       "autoSync",
       "paused",
       "resetLink",

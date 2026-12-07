@@ -38,8 +38,10 @@ import { SettingsRefreshGate, computeSettingsSnapshot } from "./app/settings-ref
 import { makeGuardedAction } from "./app/guarded-action";
 import { BusyTracker, busyLabelKey, holdAfterRun, type BusyKind } from "./app/busy-state";
 import {
+  formatSyncStatus,
   isBoolControlKey,
   loadingKindFor,
+  progressBarStateFor,
   type BusyControlId,
   isRowShown,
   planPageDefinitions,
@@ -146,6 +148,8 @@ export default class VaultNestPlugin extends Plugin {
     () => this.settingsGate.request(),
   );
   private statusBarEl: HTMLElement | null = null;
+  /** Latest status from setStatus; read by the settings page and its snapshot. */
+  private currentStatus: { status: SyncStatus; detail?: string } = { status: "not-connected" };
   /** Event-based "open file has unflushed edits" tracker (F-3). */
   private openTracker = new OpenFileTracker();
   /** Why the last flush of a path was refused, keyed by pathKey (0.3.1). */
@@ -670,7 +674,24 @@ export default class VaultNestPlugin extends Plugin {
         ([k, v]) => [k, v.length] as const,
       ),
       busy: this.busy.kinds(),
+      syncStatusText: this.statusText(),
     });
+  }
+
+  /** The status line shared by the status bar and the settings page. */
+  statusText(): string {
+    const { status, detail } = this.currentStatus;
+    return formatSyncStatus(
+      status,
+      detail,
+      this.service?.lastSyncAt ?? null,
+      this.service?.lastDeferred.length ?? 0,
+    );
+  }
+
+  /** The current sync status (for the settings page's progress bar). */
+  syncStatusNow(): SyncStatus {
+    return this.currentStatus.status;
   }
 
   /**
@@ -1157,275 +1178,286 @@ export default class VaultNestPlugin extends Plugin {
       this.setStatus("not-connected");
       return;
     }
-    // Account binding (audit A-4): the persisted base records the
-    // account it was built against. If the current token belongs to a
-    // different account — e.g. a reconnect after disconnect, where no
-    // previous token survived for completeConnection to compare —
-    // forget the base so the first sync re-integrates instead of
-    // planning from a foreign snapshot.
-    const tokenStore = new SecretStorageTokenStore(this.app);
-    const accountId = (await tokenStore.load())?.accountId ?? undefined;
-    // The remote layout scopes this vault into a Dropbox folder named
-    // after it (0.2.0). A name that cannot be a folder name stops the
-    // service here rather than syncing into a mangled or shared folder.
-    const folderName = vaultFolderName(this.app.vault.getName());
-    if (folderName === null) {
-      this.setStatus("halted", "invalid-vault-name");
-      new Notice(t(this.locale, "notice.invalidVaultName"), 10_000);
-      return;
-    }
-    const baseStore = new IndexedDbBaseStore(`vaultnest-${this.instanceId}`);
-    const storedBase = await baseStore.load();
-    if (baseNeedsAccountReset(storedBase, accountId)) {
-      // Drop the foreign snapshot but keep the vault id, so the
-      // vault-mismatch halt still guards the new account's folder
-      // (review round 2, N2).
-      await baseStore.save(baseForAccountSwitch(storedBase!));
-      // Only a real identity change clears per-device state; a legacy
-      // or not-yet-stamped base (null account) does not.
-      if (accountBoundStateNeedsReset(storedBase!.accountId, accountId)) {
-        try {
-          await this.resetAccountBoundState();
-        } catch {
-          this.logger.warn("could not reset the per-device sharing state and witness log");
+    // A service is about to be built for a connected plugin. Until its
+    // own first status event arrives, the stored status must not read
+    // "not-connected" (the settings row is already visible).
+    this.setStatus("syncing");
+    try {
+      // Account binding (audit A-4): the persisted base records the
+      // account it was built against. If the current token belongs to a
+      // different account — e.g. a reconnect after disconnect, where no
+      // previous token survived for completeConnection to compare —
+      // forget the base so the first sync re-integrates instead of
+      // planning from a foreign snapshot.
+      const tokenStore = new SecretStorageTokenStore(this.app);
+      const accountId = (await tokenStore.load())?.accountId ?? undefined;
+      // The remote layout scopes this vault into a Dropbox folder named
+      // after it (0.2.0). A name that cannot be a folder name stops the
+      // service here rather than syncing into a mangled or shared folder.
+      const folderName = vaultFolderName(this.app.vault.getName());
+      if (folderName === null) {
+        this.setStatus("halted", "invalid-vault-name");
+        new Notice(t(this.locale, "notice.invalidVaultName"), 10_000);
+        return;
+      }
+      const baseStore = new IndexedDbBaseStore(`vaultnest-${this.instanceId}`);
+      const storedBase = await baseStore.load();
+      if (baseNeedsAccountReset(storedBase, accountId)) {
+        // Drop the foreign snapshot but keep the vault id, so the
+        // vault-mismatch halt still guards the new account's folder
+        // (review round 2, N2).
+        await baseStore.save(baseForAccountSwitch(storedBase!));
+        // Only a real identity change clears per-device state; a legacy
+        // or not-yet-stamped base (null account) does not.
+        if (accountBoundStateNeedsReset(storedBase!.accountId, accountId)) {
+          try {
+            await this.resetAccountBoundState();
+          } catch {
+            this.logger.warn("could not reset the per-device sharing state and witness log");
+          }
         }
       }
-    }
-    const provider = new DropboxProvider(auth, obsidianHttp, folderName);
-    const local = new ObsidianLocalAdapter(this.app, this.logger);
-    local.caseInsensitiveFolders = provider.capabilities.caseInsensitivePaths;
-    let svc: SyncService | null = null;
-    const deps: SyncServiceDeps = {
-      renameJournal: this.renameJournal,
-      witness: this.witness ?? undefined,
-      share: {
-        parseYaml: (yaml) => parseYaml(yaml) as unknown,
-        writeProps: (path, change) =>
-          this.writeShareProps(path, change, (p) => deps.flushOpenFile(p)),
-        notify: (notice) => {
-          if (this.service === svc) this.showShareNotice(notice);
+      const provider = new DropboxProvider(auth, obsidianHttp, folderName);
+      const local = new ObsidianLocalAdapter(this.app, this.logger);
+      local.caseInsensitiveFolders = provider.capabilities.caseInsensitivePaths;
+      let svc: SyncService | null = null;
+      const deps: SyncServiceDeps = {
+        renameJournal: this.renameJournal,
+        witness: this.witness ?? undefined,
+        share: {
+          parseYaml: (yaml) => parseYaml(yaml) as unknown,
+          writeProps: (path, change) =>
+            this.writeShareProps(path, change, (p) => deps.flushOpenFile(p)),
+          notify: (notice) => {
+            if (this.service === svc) this.showShareNotice(notice);
+          },
+          saveSettings: () => this.saveSettings(),
+          // Encryption is not implemented yet; the exclusion rule is in
+          // place for when it is (SHARE-SPEC 10.3).
+          encryptionEnabled: () => false,
         },
-        saveSettings: () => this.saveSettings(),
-        // Encryption is not implemented yet; the exclusion rule is in
-        // place for when it is (SHARE-SPEC 10.3).
-        encryptionEnabled: () => false,
-      },
-      provider,
-      local,
-      baseStore,
-      accountId,
-      versions: this.versionStore,
-      witnessQueue: this.enqueueWitness,
-      timers: {
-        set: (fn, ms) => window.setTimeout(fn, ms),
-        clear: (handle) => window.clearTimeout(handle as number),
-      },
-      settings: () => this.settings,
-      events: {
-        // Only the current service may drive the status bar.
-        onStatus: (status, detail) => {
-          if (this.service === svc) this.setStatus(status, detail);
+        provider,
+        local,
+        baseStore,
+        accountId,
+        versions: this.versionStore,
+        witnessQueue: this.enqueueWitness,
+        timers: {
+          set: (fn, ms) => window.setTimeout(fn, ms),
+          clear: (handle) => window.clearTimeout(handle as number),
         },
-        onMassDeletionConfirm: async (report) => {
-          return await new Promise<boolean>((resolve) => {
-            new ConfirmModal(
-              this.app,
-              t(this.locale, "modal.massDeletion.title"),
-              massDeletionBody(this.locale, report),
-              (ok) => resolve(ok),
-            ).open();
-          });
-        },
-        onHalt: (situation) => {
-          if (this.service !== svc) return;
-          if (situation.kind === "halt-marker-unsupported") {
-            new Notice(t(this.locale, "notice.markerUnsupported"), 10_000);
-            return;
-          }
-          if (situation.kind === "halt-layout-foreign-root") {
-            new Notice(t(this.locale, "notice.layoutForeignRoot"), 10_000);
-            return;
-          }
-          if (situation.kind === "halt-layout-renamed") {
+        settings: () => this.settings,
+        events: {
+          // Only the current service may drive the status bar.
+          onStatus: (status, detail) => {
+            if (this.service === svc) this.setStatus(status, detail);
+          },
+          onMassDeletionConfirm: async (report) => {
+            return await new Promise<boolean>((resolve) => {
+              new ConfirmModal(
+                this.app,
+                t(this.locale, "modal.massDeletion.title"),
+                massDeletionBody(this.locale, report),
+                (ok) => resolve(ok),
+              ).open();
+            });
+          },
+          onHalt: (situation) => {
+            if (this.service !== svc) return;
+            if (situation.kind === "halt-marker-unsupported") {
+              new Notice(t(this.locale, "notice.markerUnsupported"), 10_000);
+              return;
+            }
+            if (situation.kind === "halt-layout-foreign-root") {
+              new Notice(t(this.locale, "notice.layoutForeignRoot"), 10_000);
+              return;
+            }
+            if (situation.kind === "halt-layout-renamed") {
+              new Notice(
+                `${t(this.locale, "notice.layoutRenamed")}: ${situation.foundFolder}`,
+                10_000,
+              );
+              return;
+            }
+            if (situation.kind === "halt-layout-blocked") {
+              new Notice(t(this.locale, "notice.layoutBlocked"), 10_000);
+              return;
+            }
             new Notice(
-              `${t(this.locale, "notice.layoutRenamed")}: ${situation.foundFolder}`,
+              `${t(this.locale, "notice.halted")}: ${situation.kind}`,
               10_000,
             );
-            return;
-          }
-          if (situation.kind === "halt-layout-blocked") {
-            new Notice(t(this.locale, "notice.layoutBlocked"), 10_000);
-            return;
-          }
-          new Notice(
-            `${t(this.locale, "notice.halted")}: ${situation.kind}`,
-            10_000,
-          );
+          },
+          onLayoutMigrated: () => {
+            if (this.service !== svc) return;
+            new Notice(t(this.locale, "notice.layoutMigrated"), 8000);
+          },
         },
-        onLayoutMigrated: () => {
-          if (this.service !== svc) return;
-          new Notice(t(this.locale, "notice.layoutMigrated"), 8000);
-        },
-      },
-      logger: this.logger,
-      deviceName: `${Platform.isMobile ? "mobile" : "desktop"}-${this.instanceId.slice(0, 4)}`,
-      openFiles: () => {
-        const open: {
-          path: string;
-          dirty: boolean;
-          flushable: boolean;
-          viewType: string;
-        }[] = [];
-        for (const leaf of this.collectLeaves()) {
-          // Any view that holds a file (markdown, canvas, ...), not just
-          // the focused pane (review NL4). Text views can be flushed
-          // on demand (their dirty flag is the tracker's, for the
-          // record). Known read-only viewers (image, PDF, audio,
-          // video) hold no unsaved state. Anything else — a view
-          // type sync does not know — is treated as dirty and
-          // unflushable: the allowlist direction, so an editable
-          // third-party view is never mistaken for a viewer
-          // (field fix F-3, review SEN-10, discussion round 2).
-          const file = (leaf.view as { file?: TFile }).file;
-          if (!file) continue;
-          if (leaf.view instanceof TextFileView) {
-            open.push({
-              path: file.path,
-              dirty: this.openTracker.isDirty(file.path),
-              flushable: true,
-              viewType: leaf.view.getViewType(),
-            });
-          } else if (READONLY_VIEW_TYPES.has(leaf.view.getViewType())) {
-            open.push({
-              path: file.path,
-              dirty: false,
-              flushable: true,
-              viewType: leaf.view.getViewType(),
-            });
-          } else {
-            open.push({
-              path: file.path,
-              dirty: true,
-              flushable: false,
-              viewType: leaf.view.getViewType(),
-            });
-          }
-        }
-        return open;
-      },
-      pruneOpenFiles: () => {
-        // Drop tracker state for files no view shows anymore, so a
-        // state that got stuck cannot outlive its view (review
-        // SEN-9). The service calls this once per fresh run, never
-        // per snapshot, so the tracker's absence grace is counted
-        // in runs (review SEN-28).
-        const openPaths = new Set<string>();
-        for (const leaf of this.collectLeaves()) {
-          const file = (leaf.view as { file?: TFile }).file;
-          if (file) openPaths.add(file.path);
-        }
-        this.openTracker.pruneExcept(openPaths);
-      },
-      flushOpenFile: async (path) => {
-        // Ask every text view showing the file to save, so its edits
-        // land on disk and join the merge as local content. The
-        // view's own save is ground truth for its state — including
-        // text views that never fire editor-change (discussion
-        // round 1). A view type sync does not know (and cannot
-        // flush) blocks the write, as in the openFiles snapshot.
-        // Path keys follow the provider's case sensitivity, the
-        // same rule the planner uses (review SEN-15).
-        const keyOf = provider.capabilities.caseInsensitivePaths
-          ? pathKey
-          : normalizePath;
-        const target = keyOf(path);
-        // Every refusal records its reason, so a deferral can be
-        // explained to the user instead of only counted (0.3.1:
-        // a desktop-only deferral could not be diagnosed from the
-        // count alone).
-        const refuse = (reason: string): boolean => {
-          this.flushBlockReasons.set(pathKey(path), reason);
-          return false;
-        };
-        let blockedViewType: string | null = null;
-        let sawTextView = false;
-        const saves: Promise<void>[] = [];
-        for (const leaf of this.collectLeaves()) {
-          const file = (leaf.view as { file?: TFile }).file;
-          if (!file || keyOf(file.path) !== target) continue;
-          if (leaf.view instanceof TextFileView) {
-            sawTextView = true;
-            // A save() that throws synchronously must behave like a
-            // rejected one (counted below), not escape and strand
-            // the saves already started (review round 4).
-            try {
-              saves.push(leaf.view.save());
-            } catch (err) {
-              saves.push(
-                Promise.reject(
-                  err instanceof Error ? err : new Error(String(err)),
-                ),
-              );
+        logger: this.logger,
+        deviceName: `${Platform.isMobile ? "mobile" : "desktop"}-${this.instanceId.slice(0, 4)}`,
+        openFiles: () => {
+          const open: {
+            path: string;
+            dirty: boolean;
+            flushable: boolean;
+            viewType: string;
+          }[] = [];
+          for (const leaf of this.collectLeaves()) {
+            // Any view that holds a file (markdown, canvas, ...), not just
+            // the focused pane (review NL4). Text views can be flushed
+            // on demand (their dirty flag is the tracker's, for the
+            // record). Known read-only viewers (image, PDF, audio,
+            // video) hold no unsaved state. Anything else — a view
+            // type sync does not know — is treated as dirty and
+            // unflushable: the allowlist direction, so an editable
+            // third-party view is never mistaken for a viewer
+            // (field fix F-3, review SEN-10, discussion round 2).
+            const file = (leaf.view as { file?: TFile }).file;
+            if (!file) continue;
+            if (leaf.view instanceof TextFileView) {
+              open.push({
+                path: file.path,
+                dirty: this.openTracker.isDirty(file.path),
+                flushable: true,
+                viewType: leaf.view.getViewType(),
+              });
+            } else if (READONLY_VIEW_TYPES.has(leaf.view.getViewType())) {
+              open.push({
+                path: file.path,
+                dirty: false,
+                flushable: true,
+                viewType: leaf.view.getViewType(),
+              });
+            } else {
+              open.push({
+                path: file.path,
+                dirty: true,
+                flushable: false,
+                viewType: leaf.view.getViewType(),
+              });
             }
-          } else if (!READONLY_VIEW_TYPES.has(leaf.view.getViewType())) {
-            blockedViewType = leaf.view.getViewType();
           }
-        }
-        if (blockedViewType !== null) {
-          // Drain the saves already started before refusing, so a
-          // rejected save is observed here instead of surfacing as an
-          // unhandled rejection.
-          await Promise.allSettled(saves);
-          return refuse(`view:${blockedViewType}`);
-        }
-        // Wait for every save even when one fails, and treat any
-        // failure as "not flushed" (review SEN-16).
-        const results = await Promise.allSettled(saves);
-        if (results.some((r) => r.status === "rejected")) return refuse("save-failed");
-        // An editor outside the leaf tree (a hover popover, a
-        // canvas-embedded editor) can hold this path dirty with no
-        // leaf to flush it through: defer rather than overwrite
-        // (discussion round 2). Tracker pruning has a one-snapshot
-        // grace, so a state recorded before this run survives long
-        // enough for this guard to see it (review SEN-23).
-        if (!sawTextView && this.openTracker.isDirty(path)) {
-          return refuse("leafless-editor");
-        }
-        this.flushBlockReasons.delete(pathKey(path));
-        // A later recurrence of the same deferral should explain
-        // itself again, not stay silent behind this session's
-        // dedupe (review SEN-3).
-        for (const key of [...this.deferralNoticeKeys]) {
-          if (key.startsWith(`${pathKey(path)}|`)) {
-            this.deferralNoticeKeys.delete(key);
+          return open;
+        },
+        pruneOpenFiles: () => {
+          // Drop tracker state for files no view shows anymore, so a
+          // state that got stuck cannot outlive its view (review
+          // SEN-9). The service calls this once per fresh run, never
+          // per snapshot, so the tracker's absence grace is counted
+          // in runs (review SEN-28).
+          const openPaths = new Set<string>();
+          for (const leaf of this.collectLeaves()) {
+            const file = (leaf.view as { file?: TFile }).file;
+            if (file) openPaths.add(file.path);
           }
-        }
-        return true;
-      },
-      flushBlockReason: (path) => this.flushBlockReasons.get(pathKey(path)),
-      noteDeferral: (path, reason) => {
-        // The status bar counts deferrals; this says why, once per
-        // file and reason per session, so a stuck file explains
-        // itself instead of silently waiting (0.3.1). The log line
-        // is inside the same dedupe, or a stuck file would add an
-        // entry every 30 seconds (review SEN-2).
-        const dedupeKey = `${pathKey(path)}|${reason}`;
-        if (this.deferralNoticeKeys.has(dedupeKey)) return;
-        this.deferralNoticeKeys.add(dedupeKey);
-        this.logger.info(`deferred: ${path} (${reason})`);
-        const name = path.split("/").pop() ?? path;
-        const key =
-          reason === "leafless-editor"
-            ? "notice.deferredEditor"
-            : reason === "save-failed"
-              ? "notice.deferredSaveFailed"
-              : "notice.deferredView";
-        new Notice(t(this.locale, key).replace("{name}", name), 10_000);
-      },
-    };
-    svc = new SyncService(deps);
-    this.service = svc;
-    this.setStatus("idle");
+          this.openTracker.pruneExcept(openPaths);
+        },
+        flushOpenFile: async (path) => {
+          // Ask every text view showing the file to save, so its edits
+          // land on disk and join the merge as local content. The
+          // view's own save is ground truth for its state — including
+          // text views that never fire editor-change (discussion
+          // round 1). A view type sync does not know (and cannot
+          // flush) blocks the write, as in the openFiles snapshot.
+          // Path keys follow the provider's case sensitivity, the
+          // same rule the planner uses (review SEN-15).
+          const keyOf = provider.capabilities.caseInsensitivePaths
+            ? pathKey
+            : normalizePath;
+          const target = keyOf(path);
+          // Every refusal records its reason, so a deferral can be
+          // explained to the user instead of only counted (0.3.1:
+          // a desktop-only deferral could not be diagnosed from the
+          // count alone).
+          const refuse = (reason: string): boolean => {
+            this.flushBlockReasons.set(pathKey(path), reason);
+            return false;
+          };
+          let blockedViewType: string | null = null;
+          let sawTextView = false;
+          const saves: Promise<void>[] = [];
+          for (const leaf of this.collectLeaves()) {
+            const file = (leaf.view as { file?: TFile }).file;
+            if (!file || keyOf(file.path) !== target) continue;
+            if (leaf.view instanceof TextFileView) {
+              sawTextView = true;
+              // A save() that throws synchronously must behave like a
+              // rejected one (counted below), not escape and strand
+              // the saves already started (review round 4).
+              try {
+                saves.push(leaf.view.save());
+              } catch (err) {
+                saves.push(
+                  Promise.reject(
+                    err instanceof Error ? err : new Error(String(err)),
+                  ),
+                );
+              }
+            } else if (!READONLY_VIEW_TYPES.has(leaf.view.getViewType())) {
+              blockedViewType = leaf.view.getViewType();
+            }
+          }
+          if (blockedViewType !== null) {
+            // Drain the saves already started before refusing, so a
+            // rejected save is observed here instead of surfacing as an
+            // unhandled rejection.
+            await Promise.allSettled(saves);
+            return refuse(`view:${blockedViewType}`);
+          }
+          // Wait for every save even when one fails, and treat any
+          // failure as "not flushed" (review SEN-16).
+          const results = await Promise.allSettled(saves);
+          if (results.some((r) => r.status === "rejected")) return refuse("save-failed");
+          // An editor outside the leaf tree (a hover popover, a
+          // canvas-embedded editor) can hold this path dirty with no
+          // leaf to flush it through: defer rather than overwrite
+          // (discussion round 2). Tracker pruning has a one-snapshot
+          // grace, so a state recorded before this run survives long
+          // enough for this guard to see it (review SEN-23).
+          if (!sawTextView && this.openTracker.isDirty(path)) {
+            return refuse("leafless-editor");
+          }
+          this.flushBlockReasons.delete(pathKey(path));
+          // A later recurrence of the same deferral should explain
+          // itself again, not stay silent behind this session's
+          // dedupe (review SEN-3).
+          for (const key of [...this.deferralNoticeKeys]) {
+            if (key.startsWith(`${pathKey(path)}|`)) {
+              this.deferralNoticeKeys.delete(key);
+            }
+          }
+          return true;
+        },
+        flushBlockReason: (path) => this.flushBlockReasons.get(pathKey(path)),
+        noteDeferral: (path, reason) => {
+          // The status bar counts deferrals; this says why, once per
+          // file and reason per session, so a stuck file explains
+          // itself instead of silently waiting (0.3.1). The log line
+          // is inside the same dedupe, or a stuck file would add an
+          // entry every 30 seconds (review SEN-2).
+          const dedupeKey = `${pathKey(path)}|${reason}`;
+          if (this.deferralNoticeKeys.has(dedupeKey)) return;
+          this.deferralNoticeKeys.add(dedupeKey);
+          this.logger.info(`deferred: ${path} (${reason})`);
+          const name = path.split("/").pop() ?? path;
+          const key =
+            reason === "leafless-editor"
+              ? "notice.deferredEditor"
+              : reason === "save-failed"
+                ? "notice.deferredSaveFailed"
+                : "notice.deferredView";
+          new Notice(t(this.locale, key).replace("{name}", name), 10_000);
+        },
+      };
+      svc = new SyncService(deps);
+      this.service = svc;
+      this.setStatus("idle");
+    } catch (err) {
+      // The build failed, so nothing is running: do not leave "syncing"
+      // behind. The error still propagates to the callers.
+      this.setStatus("error", err instanceof Error ? err.message : String(err));
+      throw err;
+    }
   }
 
   /**
@@ -1461,33 +1493,16 @@ export default class VaultNestPlugin extends Plugin {
   }
 
   private setStatus(status: SyncStatus, detail?: string): void {
-    if (this.statusBarEl) {
-      let text = `Vault Nest: ${status}${detail ? ` (${detail})` : ""}`;
-      // "idle" alone cannot tell "never ran", "ran, nothing to do"
-      // and "ran, but deferred" apart (discussion round 1). Show
-      // when the last run finished and how much it deferred.
-      if (status === "idle") {
-        const parts: string[] = [];
-        const lastSyncAt = this.service?.lastSyncAt ?? null;
-        if (lastSyncAt) {
-          const hh = String(lastSyncAt.getHours()).padStart(2, "0");
-          const mm = String(lastSyncAt.getMinutes()).padStart(2, "0");
-          parts.push(`last ${hh}:${mm}`);
-        }
-        const deferred = this.service?.lastDeferred.length ?? 0;
-        if (deferred > 0) parts.push(`deferred ${deferred}`);
-        if (parts.length > 0) text += ` · ${parts.join(" · ")}`;
-      }
-      this.statusBarEl.setText(text);
-    }
-    // Flip the settings button only on auth-state transitions, not on
-    // every failed attempt, so an open tab is not rebuilt repeatedly.
+    this.currentStatus = { status, detail };
+    this.statusBarEl?.setText(this.statusText());
+    // Every call asks for a redraw; the gate coalesces bursts and skips
+    // the rebuild when the snapshot is unchanged. authBroken is part of
+    // the snapshot and flips here, before the gate's timer fires.
+    this.settingsGate.request();
     if (status === "auth-required" && !this.authBroken) {
       this.authBroken = true;
-      this.settingsGate.request();
     } else if (status === "idle" && this.authBroken) {
       this.authBroken = false;
-      this.settingsGate.request();
     }
   }
 
@@ -2102,6 +2117,19 @@ class VaultNestSettingTab extends PluginSettingTab {
       },
     };
 
+    const syncStatus: SettingDefinition = {
+      name: plugin.statusText(),
+      render: (setting) => {
+        const bar = activeDocument.createElement("progress");
+        bar.max = 1;
+        const state = progressBarStateFor(plugin.syncStatusNow());
+        // No value attribute = indeterminate.
+        if (state === "full") bar.value = 1;
+        else if (state === "empty") bar.value = 0;
+        setting.controlEl.appendChild(bar);
+      },
+    };
+
     // Typed as the helper's output so a definition added here directly,
     // without the plan's `visible`, fails typechecking.
     const page: PlannedItem<SettingDefinition>[] = planPageDefinitions<SettingDefinition>({
@@ -2112,6 +2140,7 @@ class VaultNestSettingTab extends PluginSettingTab {
       },
       rows: {
         connection,
+        syncStatus,
         autoSync: {
           name: t(locale, "settings.autoSync"),
           control: { type: "toggle", key: "autoSync" },

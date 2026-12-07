@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatSyncStatus } from "../src/app/settings-controls";
 import {
   SettingsRefreshGate,
   computeSettingsSnapshot,
@@ -25,6 +26,30 @@ const baseState = (): SnapshotState => ({
   shareBlockedByEncryption: false,
   sharingMarkerLost: false,
   pendingShareBatches: [["a", 1]],
+});
+
+describe("computeSettingsSnapshot: sync status", () => {
+  const at = (syncStatusText?: string): string =>
+    computeSettingsSnapshot(baseSettings(), { ...baseState(), syncStatusText });
+  const T1 = new Date(2026, 11, 7, 10, 0);
+  const T2 = new Date(2026, 11, 7, 10, 5);
+  const idleAt = (lastSyncAt: Date | null, deferred: number): string =>
+    at(formatSyncStatus("idle", undefined, lastSyncAt, deferred));
+
+  it("changes when the status text changes", () => {
+    const idle = at(formatSyncStatus("idle", undefined, null, 0));
+    expect(at(formatSyncStatus("syncing", undefined, null, 0))).not.toBe(idle);
+    expect(at(formatSyncStatus("error", "a", null, 0))).not.toBe(
+      at(formatSyncStatus("error", "b", null, 0)),
+    );
+    expect(at(formatSyncStatus("idle", undefined, null, 0))).toBe(idle);
+  });
+
+  it("changes when only the idle extras (last sync time, deferred count) change", () => {
+    expect(idleAt(T1, 0)).not.toBe(idleAt(T2, 0));
+    expect(idleAt(T1, 0)).not.toBe(idleAt(T1, 3));
+    expect(idleAt(T1, 3)).toBe(idleAt(T1, 3));
+  });
 });
 
 describe("computeSettingsSnapshot", () => {

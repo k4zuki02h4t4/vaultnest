@@ -5,6 +5,7 @@
  */
 
 import type { BusyKind } from "./busy-state";
+import type { SyncStatus } from "./sync-service";
 
 /** Settings controls that can show their own loading state. */
 export type BusyControlId =
@@ -72,6 +73,46 @@ export async function writeBoolControl(
   await save();
 }
 
+/**
+ * The sync status line shown in the status bar and in the settings page.
+ * One construction for both, so the two can never drift.
+ *
+ * "idle" alone cannot tell "never ran", "ran, nothing to do" and "ran,
+ * but deferred" apart, so it also shows when the last run finished and
+ * how much it deferred.
+ */
+export function formatSyncStatus(
+  status: SyncStatus,
+  detail: string | undefined,
+  lastSyncAt: Date | null,
+  deferredCount: number,
+): string {
+  let text = `Vault Nest: ${status}${detail ? ` (${detail})` : ""}`;
+  if (status === "idle") {
+    const parts: string[] = [];
+    if (lastSyncAt) {
+      const hh = String(lastSyncAt.getHours()).padStart(2, "0");
+      const mm = String(lastSyncAt.getMinutes()).padStart(2, "0");
+      parts.push(`last ${hh}:${mm}`);
+    }
+    if (deferredCount > 0) parts.push(`deferred ${deferredCount}`);
+    if (parts.length > 0) text += ` · ${parts.join(" · ")}`;
+  }
+  return text;
+}
+
+/**
+ * How the progress bar looks for a status. The engine reports no
+ * done/total counts during a run, so syncing is indeterminate.
+ */
+export type ProgressBarState = "indeterminate" | "full" | "empty";
+
+export function progressBarStateFor(status: SyncStatus): ProgressBarState {
+  if (status === "syncing") return "indeterminate";
+  if (status === "idle") return "full";
+  return "empty";
+}
+
 /** State the row visibility depends on. */
 export interface RowContext {
   /**
@@ -96,6 +137,7 @@ export interface RowContext {
 
 export type RowId =
   | "connection"
+  | "syncStatus"
   | "autoSync"
   | "paused"
   | "resetLink"
@@ -123,6 +165,7 @@ const whenConnected =
 /** Rows in page order, with the condition under which each is drawn. */
 export const ROW_PLAN: ReadonlyArray<readonly [RowId, (c: RowContext) => boolean]> = [
   ["connection", () => true],
+  ["syncStatus", whenConnected()],
   ["autoSync", whenConnected()],
   ["paused", whenConnected()],
   ["resetLink", whenConnected()],
@@ -196,6 +239,7 @@ export function planPageDefinitions<D extends { visible?: unknown }>(parts: Page
   const row = (id: DefinitionRowId): PlannedDefinition<D> => ({ ...rows[id], visible: shown(id) });
   return [
     row("connection"),
+    row("syncStatus"),
     row("autoSync"),
     row("paused"),
     row("resetLink"),

@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BOOL_CONTROL_KEYS,
   ROW_PLAN,
+  formatSyncStatus,
   isBoolControlKey,
+  progressBarStateFor,
   readBoolControl,
   visibleRows,
   writeBoolControl,
@@ -63,10 +65,34 @@ describe("boolean controls", () => {
   });
 });
 
+describe("sync status text and bar", () => {
+  it("keeps the status-bar wording, with idle extras", () => {
+    expect(formatSyncStatus("syncing", undefined, null, 0)).toBe("Vault Nest: syncing");
+    expect(formatSyncStatus("halted", "invalid-vault-name", null, 0)).toBe(
+      "Vault Nest: halted (invalid-vault-name)",
+    );
+    expect(formatSyncStatus("idle", undefined, null, 0)).toBe("Vault Nest: idle");
+    expect(formatSyncStatus("idle", undefined, new Date(2026, 0, 1, 9, 5), 2)).toBe(
+      "Vault Nest: idle · last 09:05 · deferred 2",
+    );
+    // Extras belong to idle only.
+    expect(formatSyncStatus("error", undefined, new Date(), 3)).toBe("Vault Nest: error");
+  });
+
+  it("bar: indeterminate while syncing, full when idle, empty otherwise", () => {
+    expect(progressBarStateFor("syncing")).toBe("indeterminate");
+    expect(progressBarStateFor("idle")).toBe("full");
+    for (const s of ["paused", "halted", "error", "auth-required", "not-connected"] as const) {
+      expect(progressBarStateFor(s)).toBe("empty");
+    }
+  });
+});
+
 describe("row plan", () => {
   it("without sharing: connection, toggles, buttons, then the Support section", () => {
     expect(visibleRows(ctx())).toEqual([
       "connection",
+      "syncStatus",
       "autoSync",
       "paused",
       "resetLink",
@@ -77,9 +103,18 @@ describe("row plan", () => {
     ]);
   });
 
+  it("the sync status row sits between connection and autoSync, shown only when connected", () => {
+    const ids = ROW_PLAN.map(([id]) => id);
+    expect(ids.indexOf("syncStatus")).toBe(ids.indexOf("connection") + 1);
+    expect(ids.indexOf("autoSync")).toBe(ids.indexOf("syncStatus") + 1);
+    expect(visibleRows(ctx())).toContain("syncStatus");
+    expect(visibleRows(ctx({ connected: false }))).not.toContain("syncStatus");
+  });
+
   it("sharing supported but off: heading and enable toggle only", () => {
     expect(visibleRows(ctx({ hasSharing: true }))).toEqual([
       "connection",
+      "syncStatus",
       "autoSync",
       "paused",
       "resetLink",
@@ -104,7 +139,7 @@ describe("row plan", () => {
         hasPendingBatches: true,
       }),
     );
-    expect(rows.slice(6)).toEqual([
+    expect(rows.slice(rows.indexOf("sharing.heading"))).toEqual([
       "sharing.heading",
       "sharing.encryption",
       "sharing.enable",
@@ -171,7 +206,7 @@ describe("visibility when not connected", () => {
   it("connected shows the full set", () => {
     expect(visibleRows(ctx(busy))).toEqual(ROW_PLAN.map(([id]) => id));
     expect(visibleRows(ctx())).toEqual([
-      "connection", "autoSync", "paused", "resetLink", "trustLocal", "repairMarker",
+      "connection", "syncStatus", "autoSync", "paused", "resetLink", "trustLocal", "repairMarker",
       "support.heading", "debugLog",
     ]);
   });

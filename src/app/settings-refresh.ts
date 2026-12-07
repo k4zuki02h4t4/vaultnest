@@ -46,6 +46,12 @@ export interface SnapshotState {
   pendingShareBatches: ReadonlyArray<readonly [string, number]>;
   /** Kinds of the settings operations running now (see busy-state.ts). */
   busy?: readonly string[];
+  /**
+   * The formatted sync status line (the sync status row and the status
+   * bar). It embeds the status, its detail, the last sync time and the
+   * deferred count, so any change to what the row says changes it.
+   */
+  syncStatusText?: string;
 }
 
 /** A string that changes exactly when what the settings page shows changes. */
@@ -67,6 +73,7 @@ export function computeSettingsSnapshot(s: SnapshotSettings, st: SnapshotState):
     st.sharingMarkerLost,
     st.pendingShareBatches.map(([k, n]) => [k, n]),
     st.busy ?? [],
+    st.syncStatusText ?? null,
   ]);
 }
 
