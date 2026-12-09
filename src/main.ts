@@ -2120,13 +2120,12 @@ class VaultNestSettingTab extends PluginSettingTab {
     const syncStatus: SettingDefinition = {
       name: plugin.statusText(),
       render: (setting) => {
-        const bar = activeDocument.createElement("progress");
+        const bar = setting.controlEl.createEl("progress");
         bar.max = 1;
         const state = progressBarStateFor(plugin.syncStatusNow());
         // No value attribute = indeterminate.
         if (state === "full") bar.value = 1;
         else if (state === "empty") bar.value = 0;
-        setting.controlEl.appendChild(bar);
       },
     };
 
